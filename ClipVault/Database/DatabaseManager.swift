@@ -107,6 +107,92 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
         }
     }
 
+    /// Updates an entry's timestamp so it moves back to the top of descending chronological history.
+    func touchEntry(id: Int64, createdAt: Date = Date()) async throws {
+        try await performOnQueue {
+            try self.openIfNeededLocked()
+            guard let connection = self.db else {
+                throw DatabaseError.databaseNotOpen
+            }
+
+            try self.inTransactionLocked(on: connection) {
+                let sql = "UPDATE clipboard_entries SET created_at = ? WHERE id = ?;"
+                var statement: OpaquePointer?
+                let prepareResult = sqlite3_prepare_v2(connection, sql, -1, &statement, nil)
+                guard prepareResult == SQLITE_OK, let statement else {
+                    throw DatabaseError.prepareFailed(
+                        code: prepareResult,
+                        message: self.lastErrorMessage(on: connection)
+                    )
+                }
+                defer { sqlite3_finalize(statement) }
+
+                let bindDateResult = sqlite3_bind_double(statement, 1, createdAt.timeIntervalSince1970)
+                guard bindDateResult == SQLITE_OK else {
+                    throw DatabaseError.executionFailed(
+                        code: bindDateResult,
+                        message: self.lastErrorMessage(on: connection)
+                    )
+                }
+
+                let bindIDResult = sqlite3_bind_int64(statement, 2, id)
+                guard bindIDResult == SQLITE_OK else {
+                    throw DatabaseError.executionFailed(
+                        code: bindIDResult,
+                        message: self.lastErrorMessage(on: connection)
+                    )
+                }
+
+                let stepResult = sqlite3_step(statement)
+                guard stepResult == SQLITE_DONE else {
+                    throw DatabaseError.executionFailed(
+                        code: stepResult,
+                        message: self.lastErrorMessage(on: connection)
+                    )
+                }
+            }
+        }
+    }
+
+    /// Deletes a single entry from SQLite by its primary key.
+    func deleteEntry(id: Int64) async throws {
+        try await performOnQueue {
+            try self.openIfNeededLocked()
+            guard let connection = self.db else {
+                throw DatabaseError.databaseNotOpen
+            }
+
+            try self.inTransactionLocked(on: connection) {
+                let sql = "DELETE FROM clipboard_entries WHERE id = ?;"
+                var statement: OpaquePointer?
+                let prepareResult = sqlite3_prepare_v2(connection, sql, -1, &statement, nil)
+                guard prepareResult == SQLITE_OK, let statement else {
+                    throw DatabaseError.prepareFailed(
+                        code: prepareResult,
+                        message: self.lastErrorMessage(on: connection)
+                    )
+                }
+                defer { sqlite3_finalize(statement) }
+
+                let bindIDResult = sqlite3_bind_int64(statement, 1, id)
+                guard bindIDResult == SQLITE_OK else {
+                    throw DatabaseError.executionFailed(
+                        code: bindIDResult,
+                        message: self.lastErrorMessage(on: connection)
+                    )
+                }
+
+                let stepResult = sqlite3_step(statement)
+                guard stepResult == SQLITE_DONE else {
+                    throw DatabaseError.executionFailed(
+                        code: stepResult,
+                        message: self.lastErrorMessage(on: connection)
+                    )
+                }
+            }
+        }
+    }
+
     /// Checkpoints WAL and closes the SQLite connection synchronously on shutdown.
     func closeSynchronously() {
         queue.sync {

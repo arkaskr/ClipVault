@@ -6,6 +6,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private let statusItem: NSStatusItem
     private let popover: NSPopover
     private let clipboardManager: ClipboardManager
+    private var previousActiveApplication: NSRunningApplication?
     private var globalMouseMonitor: Any?
     private var localKeyMonitor: Any?
     private var resignActiveObserver: NSObjectProtocol?
@@ -47,7 +48,12 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         popover.animates = true
         popover.delegate = self
         popover.contentViewController = NSHostingController(
-            rootView: PopoverContentView(clipboardManager: clipboardManager)
+            rootView: PopoverContentView(
+                clipboardManager: clipboardManager,
+                onSelectEntry: { [weak self] entry in
+                    self?.handleSelectEntry(entry)
+                }
+            )
         )
     }
 
@@ -62,10 +68,27 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private func showPopover() {
         guard let button = statusItem.button else { return }
 
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        if frontmost?.bundleIdentifier != Bundle.main.bundleIdentifier {
+            previousActiveApplication = frontmost
+        }
+
         NSApp.activate()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         startDismissalMonitors()
+    }
+
+    private func handleSelectEntry(_ entry: ClipboardEntry) {
+        let targetApp = previousActiveApplication
+        previousActiveApplication = nil
+
+        clipboardManager.prepareEntryForPaste(entry)
+        closePopover(nil)
+
+        Task {
+            await PasteService.pasteIntoApplication(targetApp)
+        }
     }
 
     private func closePopover(_ sender: Any?) {
@@ -124,6 +147,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         stopDismissalMonitors()
+        previousActiveApplication = nil
     }
 
     func invalidate() {

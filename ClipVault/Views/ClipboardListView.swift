@@ -5,6 +5,8 @@ struct ClipboardListView: View {
     let entries: [ClipboardEntry]
     let totalCount: Int
     let searchQuery: String
+    let onSelectEntry: (ClipboardEntry) -> Void
+    let onDeleteEntry: (ClipboardEntry) -> Void
 
     private var trimmedQuery: String {
         searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -19,7 +21,11 @@ struct ClipboardListView: View {
             ScrollView {
                 LazyVStack(spacing: 6) {
                     ForEach(entries) { entry in
-                        ClipboardRowView(entry: entry)
+                        ClipboardRowView(
+                            entry: entry,
+                            onSelect: { onSelectEntry(entry) },
+                            onDelete: { onDeleteEntry(entry) }
+                        )
                     }
                 }
                 .padding(.horizontal, 14)

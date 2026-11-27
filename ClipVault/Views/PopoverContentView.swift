@@ -3,6 +3,7 @@ import SwiftUI
 /// Root SwiftUI view displayed inside the ClipVault menu bar popover.
 struct PopoverContentView: View {
     @Bindable var clipboardManager: ClipboardManager
+    var onSelectEntry: (ClipboardEntry) -> Void = { _ in }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -24,7 +25,11 @@ struct PopoverContentView: View {
             ClipboardListView(
                 entries: clipboardManager.filteredEntries,
                 totalCount: clipboardManager.entries.count,
-                searchQuery: clipboardManager.searchQuery
+                searchQuery: clipboardManager.searchQuery,
+                onSelectEntry: onSelectEntry,
+                onDeleteEntry: { entry in
+                    clipboardManager.deleteEntry(entry)
+                }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

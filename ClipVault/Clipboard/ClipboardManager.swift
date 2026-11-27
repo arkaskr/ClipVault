@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 
@@ -45,6 +46,48 @@ final class ClipboardManager {
         clipboardMonitor.onTextCopied = nil
         clipboardMonitor.stop()
         databaseManager.closeSynchronously()
+    }
+
+    /// Copies the selected entry to the system pasteboard without creating a duplicate capture
+    /// and promotes the entry back to the top of history.
+    func prepareEntryForPaste(_ entry: ClipboardEntry) {
+        clipboardMonitor.performInternalWrite { pasteboard in
+            pasteboard.clearContents()
+            let item = NSPasteboardItem()
+            item.setString(entry.content, forType: .string)
+            item.setData(Data(), forType: ClipboardMonitor.internalWriteMarkerType)
+            pasteboard.writeObjects([item])
+        }
+
+        let now = Date()
+        entries.removeAll { $0.id == entry.id }
+        let promotedEntry = ClipboardEntry(id: entry.id, content: entry.content, createdAt: now)
+        entries.insert(promotedEntry, at: 0)
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.databaseManager.touchEntry(id: entry.id, createdAt: now)
+                self.lastErrorMessage = nil
+            } catch {
+                self.lastErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    /// Removes the entry from the UI immediately and deletes it from SQLite.
+    func deleteEntry(_ entry: ClipboardEntry) {
+        entries.removeAll { $0.id == entry.id }
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.databaseManager.deleteEntry(id: entry.id)
+                self.lastErrorMessage = nil
+            } catch {
+                self.lastErrorMessage = error.localizedDescription
+            }
+        }
     }
 
     private func loadInitialEntries() async {

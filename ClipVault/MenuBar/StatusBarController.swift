@@ -5,11 +5,13 @@ import SwiftUI
 final class StatusBarController: NSObject, NSPopoverDelegate {
     private let statusItem: NSStatusItem
     private let popover: NSPopover
+    private let clipboardManager: ClipboardManager
     private var globalMouseMonitor: Any?
     private var localKeyMonitor: Any?
     private var resignActiveObserver: NSObjectProtocol?
 
-    override init() {
+    init(clipboardManager: ClipboardManager) {
+        self.clipboardManager = clipboardManager
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         popover = NSPopover()
 
@@ -44,7 +46,9 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         popover.behavior = .applicationDefined
         popover.animates = true
         popover.delegate = self
-        popover.contentViewController = NSHostingController(rootView: PopoverContentView())
+        popover.contentViewController = NSHostingController(
+            rootView: PopoverContentView(clipboardManager: clipboardManager)
+        )
     }
 
     @objc private func togglePopover(_ sender: Any?) {

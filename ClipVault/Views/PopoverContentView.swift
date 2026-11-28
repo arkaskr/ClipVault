@@ -1,8 +1,16 @@
+import Observation
 import SwiftUI
+
+/// Tracks ephemeral popover UI navigation state.
+@Observable
+final class PopoverUIState {
+    var isShowingSettings = false
+}
 
 /// Root SwiftUI view displayed inside the ClipVault menu bar popover.
 struct PopoverContentView: View {
     @Bindable var clipboardManager: ClipboardManager
+    @Bindable var uiState: PopoverUIState
     var onSelectEntry: (ClipboardEntry) -> Void = { _ in }
 
     var body: some View {
@@ -12,9 +20,11 @@ struct PopoverContentView: View {
                 .padding(.top, 14)
                 .padding(.bottom, 10)
 
-            SearchBarView(text: $clipboardManager.searchQuery)
-                .padding(.horizontal, 14)
-                .padding(.bottom, 12)
+            if !uiState.isShowingSettings {
+                SearchBarView(text: $clipboardManager.searchQuery)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 12)
+            }
 
             Divider()
 
@@ -22,46 +32,81 @@ struct PopoverContentView: View {
                 errorBanner(errorMessage)
             }
 
-            ClipboardListView(
-                entries: clipboardManager.filteredEntries,
-                totalCount: clipboardManager.entries.count,
-                searchQuery: clipboardManager.searchQuery,
-                onSelectEntry: onSelectEntry,
-                onDeleteEntry: { entry in
-                    clipboardManager.deleteEntry(entry)
-                }
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if uiState.isShowingSettings {
+                SettingsView(clipboardManager: clipboardManager)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ClipboardListView(
+                    entries: clipboardManager.filteredEntries,
+                    totalCount: clipboardManager.entries.count,
+                    searchQuery: clipboardManager.searchQuery,
+                    onSelectEntry: onSelectEntry,
+                    onDeleteEntry: { entry in
+                        clipboardManager.deleteEntry(entry)
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
         .frame(width: 340, height: 400)
     }
 
     private var headerSection: some View {
         HStack(spacing: 8) {
-            Image(systemName: "clipboard.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 24, height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color.accentColor)
-                )
+            if uiState.isShowingSettings {
+                Button {
+                    uiState.isShowingSettings = false
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("Settings")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    .foregroundStyle(.primary)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                Image(systemName: "clipboard.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 24, height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.accentColor)
+                    )
 
-            Text("ClipVault")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.primary)
+                Text("ClipVault")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.primary)
+            }
 
             Spacer()
 
-            Button(action: {}) {
-                Image(systemName: "gearshape")
+            Text(clipboardManager.formattedStorageSize)
+                .font(.system(size: 11, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                )
+                .help("Database storage used")
+
+            Button {
+                uiState.isShowingSettings.toggle()
+            } label: {
+                Image(systemName: uiState.isShowingSettings ? "gearshape.fill" : "gearshape")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(uiState.isShowingSettings ? Color.accentColor : .secondary)
                     .frame(width: 26, height: 26)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Settings")
+            .help(uiState.isShowingSettings ? "Close Settings" : "Settings")
             .accessibilityLabel("Settings")
         }
     }
@@ -86,11 +131,11 @@ struct PopoverContentView: View {
 }
 
 #Preview("Light") {
-    PopoverContentView(clipboardManager: ClipboardManager())
+    PopoverContentView(clipboardManager: ClipboardManager(), uiState: PopoverUIState())
         .preferredColorScheme(.light)
 }
 
 #Preview("Dark") {
-    PopoverContentView(clipboardManager: ClipboardManager())
+    PopoverContentView(clipboardManager: ClipboardManager(), uiState: PopoverUIState())
         .preferredColorScheme(.dark)
 }

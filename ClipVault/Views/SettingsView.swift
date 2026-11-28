@@ -1,0 +1,313 @@
+import SwiftUI
+
+/// In-popover settings view showing storage metrics/path, time-range deletion, and Clear All.
+struct SettingsView: View {
+    private enum TimeRangePreset: String, CaseIterable, Identifiable {
+        case last15Minutes = "15m"
+        case lastHour = "1h"
+        case last24Hours = "24h"
+        case last7Days = "7d"
+        case custom = "Custom"
+
+        var id: String { rawValue }
+
+        func resolvedRange(now: Date, customStart: Date, customEnd: Date) -> (Date, Date) {
+            switch self {
+            case .last15Minutes:
+                return (now.addingTimeInterval(-15 * 60), now)
+            case .lastHour:
+                return (now.addingTimeInterval(-60 * 60), now)
+            case .last24Hours:
+                return (now.addingTimeInterval(-24 * 60 * 60), now)
+            case .last7Days:
+                return (now.addingTimeInterval(-7 * 24 * 60 * 60), now)
+            case .custom:
+                return (min(customStart, customEnd), max(customStart, customEnd))
+            }
+        }
+    }
+
+    @Bindable var clipboardManager: ClipboardManager
+
+    @State private var selectedPreset: TimeRangePreset = .lastHour
+    @State private var customStartDate = Date().addingTimeInterval(-60 * 60)
+    @State private var customEndDate = Date()
+    @State private var isConfirmingClearAll = false
+
+    private var activeRange: (start: Date, end: Date) {
+        selectedPreset.resolvedRange(
+            now: Date(),
+            customStart: customStartDate,
+            customEnd: customEndDate
+        )
+    }
+
+    private var matchingEntryCount: Int {
+        clipboardManager.entriesCount(from: activeRange.start, to: activeRange.end)
+    }
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                storageSection
+                timeRangeDeletionSection
+                clearAllSection
+            }
+            .padding(14)
+            .frame(width: 340, alignment: .leading)
+        }
+        .frame(width: 340)
+    }
+
+    private var storageSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            sectionTitle("Storage")
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text("Storage Used")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.primary)
+
+                    Spacer(minLength: 8)
+
+                    Text(storageSummaryText)
+                        .font(.system(size: 12, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text("Database Path")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.primary)
+
+                        Spacer(minLength: 8)
+
+                        Button {
+                            clipboardManager.revealStorageInFinder()
+                        } label: {
+                            Label("Show in Finder", systemImage: "folder")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Text(clipboardManager.displayStoragePath)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(3)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(cardBackground)
+            .overlay(cardBorder)
+        }
+    }
+
+    private var timeRangeDeletionSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            sectionTitle("Delete by Time Range")
+
+            VStack(alignment: .leading, spacing: 10) {
+                presetSelector
+
+                if selectedPreset == .custom {
+                    VStack(spacing: 6) {
+                        customDateRow(title: "From", selection: $customStartDate)
+                        customDateRow(title: "To", selection: $customEndDate)
+                    }
+                    .padding(.top, 2)
+                }
+
+                HStack(spacing: 8) {
+                    Text(matchingSummaryText)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+
+                    Spacer(minLength: 8)
+
+                    Button {
+                        let range = activeRange
+                        isConfirmingClearAll = false
+                        clipboardManager.deleteEntries(from: range.start, to: range.end)
+                    } label: {
+                        Label("Delete Range", systemImage: "trash")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(matchingEntryCount > 0 ? Color.red : Color.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(matchingEntryCount > 0 ? Color.red.opacity(0.14) : Color.primary.opacity(0.06))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(matchingEntryCount == 0)
+                }
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(cardBackground)
+            .overlay(cardBorder)
+        }
+    }
+
+    private var presetSelector: some View {
+        HStack(spacing: 3) {
+            ForEach(TimeRangePreset.allCases) { preset in
+                let isSelected = selectedPreset == preset
+                Button {
+                    selectedPreset = preset
+                } label: {
+                    Text(preset.rawValue)
+                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? Color.white : Color.primary.opacity(0.85))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(isSelected ? Color.accentColor : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(0.07))
+        )
+    }
+
+    private func customDateRow(title: String, selection: Binding<Date>) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 34, alignment: .leading)
+
+            DatePicker("", selection: selection, displayedComponents: [.date, .hourAndMinute])
+                .labelsHidden()
+                .datePickerStyle(.stepperField)
+                .controlSize(.small)
+
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var clearAllSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            sectionTitle("Clear History")
+
+            if isConfirmingClearAll {
+                HStack(spacing: 8) {
+                    Text("Delete all \(itemCountText(clipboardManager.entries.count))?")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 6)
+
+                    Button("Cancel") {
+                        isConfirmingClearAll = false
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.primary.opacity(0.08))
+                    )
+
+                    Button("Confirm") {
+                        clipboardManager.clearAllEntries()
+                        isConfirmingClearAll = false
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.red)
+                    )
+                }
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(cardBackground)
+                .overlay(cardBorder)
+            } else {
+                Button {
+                    isConfirmingClearAll = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "trash.slash")
+                            .font(.system(size: 12, weight: .medium))
+                        Text("Clear All History")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundStyle(clipboardManager.entries.isEmpty ? Color.secondary : Color.red)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(clipboardManager.entries.isEmpty ? Color.primary.opacity(0.05) : Color.red.opacity(0.14))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(clipboardManager.entries.isEmpty ? Color.primary.opacity(0.07) : Color.red.opacity(0.25), lineWidth: 1)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(clipboardManager.entries.isEmpty)
+            }
+        }
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 2)
+    }
+
+    private var storageSummaryText: String {
+        "\(clipboardManager.formattedStorageSize) · \(itemCountText(clipboardManager.entries.count))"
+    }
+
+    private var matchingSummaryText: String {
+        "\(itemCountText(matchingEntryCount)) in range"
+    }
+
+    private func itemCountText(_ count: Int) -> String {
+        count == 1 ? "1 item" : "\(count) items"
+    }
+
+    private var cardBackground: some View {
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(Color.primary.opacity(0.055))
+    }
+
+    private var cardBorder: some View {
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
+    }
+}

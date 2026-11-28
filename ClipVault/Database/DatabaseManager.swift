@@ -193,6 +193,94 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
         }
     }
 
+    /// Returns the resolved file URL for the SQLite database (creating its directory if needed).
+    func resolvedDatabaseURL() -> URL? {
+        try? resolveDatabaseURL()
+    }
+
+    /// Returns the current on-disk size (in bytes) of the SQLite file and its WAL/SHM sidecars.
+    func fetchStorageSizeBytes() async throws -> Int64 {
+        try await performOnQueue {
+            try self.openIfNeededLocked()
+            return self.currentStorageBytesLocked()
+        }
+    }
+
+    /// Deletes all entries whose `created_at` falls within `[startDate, endDate]` inclusive,
+    /// returning the number of deleted rows and reclaiming disk space.
+    func deleteEntries(from startDate: Date, to endDate: Date) async throws -> Int {
+        try await performOnQueue {
+            try self.openIfNeededLocked()
+            guard let connection = self.db else {
+                throw DatabaseError.databaseNotOpen
+            }
+
+            let lower = min(startDate.timeIntervalSince1970, endDate.timeIntervalSince1970)
+            let upper = max(startDate.timeIntervalSince1970, endDate.timeIntervalSince1970)
+
+            let deletedCount = try self.inTransactionLocked(on: connection) {
+                let sql = "DELETE FROM clipboard_entries WHERE created_at >= ? AND created_at <= ?;"
+                var statement: OpaquePointer?
+                let prepareResult = sqlite3_prepare_v2(connection, sql, -1, &statement, nil)
+                guard prepareResult == SQLITE_OK, let statement else {
+                    throw DatabaseError.prepareFailed(
+                        code: prepareResult,
+                        message: self.lastErrorMessage(on: connection)
+                    )
+                }
+                defer { sqlite3_finalize(statement) }
+
+                let bindStartResult = sqlite3_bind_double(statement, 1, lower)
+                guard bindStartResult == SQLITE_OK else {
+                    throw DatabaseError.executionFailed(
+                        code: bindStartResult,
+                        message: self.lastErrorMessage(on: connection)
+                    )
+                }
+
+                let bindEndResult = sqlite3_bind_double(statement, 2, upper)
+                guard bindEndResult == SQLITE_OK else {
+                    throw DatabaseError.executionFailed(
+                        code: bindEndResult,
+                        message: self.lastErrorMessage(on: connection)
+                    )
+                }
+
+                let stepResult = sqlite3_step(statement)
+                guard stepResult == SQLITE_DONE else {
+                    throw DatabaseError.executionFailed(
+                        code: stepResult,
+                        message: self.lastErrorMessage(on: connection)
+                    )
+                }
+
+                return Int(sqlite3_changes(connection))
+            }
+
+            if deletedCount > 0 {
+                try self.reclaimDiskSpaceLocked(on: connection)
+            }
+
+            return deletedCount
+        }
+    }
+
+    /// Deletes every entry from `clipboard_entries` and reclaims database storage.
+    func clearAllEntries() async throws {
+        try await performOnQueue {
+            try self.openIfNeededLocked()
+            guard let connection = self.db else {
+                throw DatabaseError.databaseNotOpen
+            }
+
+            try self.inTransactionLocked(on: connection) {
+                try self.executeSQL("DELETE FROM clipboard_entries;", on: connection)
+            }
+
+            try self.reclaimDiskSpaceLocked(on: connection)
+        }
+    }
+
     /// Checkpoints WAL and closes the SQLite connection synchronously on shutdown.
     func closeSynchronously() {
         queue.sync {
@@ -393,6 +481,33 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
 
     private func lastErrorMessage(on connection: OpaquePointer) -> String {
         String(cString: sqlite3_errmsg(connection))
+    }
+
+    private func reclaimDiskSpaceLocked(on connection: OpaquePointer) throws {
+        try executeSQL("VACUUM;", on: connection)
+        _ = sqlite3_wal_checkpoint_v2(connection, nil, SQLITE_CHECKPOINT_TRUNCATE, nil, nil)
+    }
+
+    private func currentStorageBytesLocked() -> Int64 {
+        guard let baseURL = try? resolveDatabaseURL() else {
+            return 0
+        }
+
+        let paths = [
+            baseURL.path,
+            baseURL.path + "-wal",
+            baseURL.path + "-shm",
+        ]
+
+        var totalBytes: Int64 = 0
+        for path in paths {
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+                  let fileSize = attributes[.size] as? NSNumber else {
+                continue
+            }
+            totalBytes += fileSize.int64Value
+        }
+        return totalBytes
     }
 
     private func closeLocked() {

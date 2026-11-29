@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// Owns the persistent menu bar status item and manages popover presentation and dismissal.
@@ -7,15 +8,22 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private let popover: NSPopover
     private let clipboardManager: ClipboardManager
     private let appUpdater: AppUpdater
+    private let themeStore: ThemeStore
     private let uiState = PopoverUIState()
+    private var themeCancellable: AnyCancellable?
     private var previousActiveApplication: NSRunningApplication?
     private var globalMouseMonitor: Any?
     private var localKeyMonitor: Any?
     private var resignActiveObserver: NSObjectProtocol?
 
-    init(clipboardManager: ClipboardManager, appUpdater: AppUpdater) {
+    init(
+        clipboardManager: ClipboardManager,
+        appUpdater: AppUpdater,
+        themeStore: ThemeStore
+    ) {
         self.clipboardManager = clipboardManager
         self.appUpdater = appUpdater
+        self.themeStore = themeStore
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         popover = NSPopover()
 
@@ -23,6 +31,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
         configureStatusItem()
         configurePopover()
+        observeThemeChanges()
     }
 
     private func configureStatusItem() {
@@ -44,22 +53,32 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     private func configurePopover() {
-        popover.contentSize = NSSize(width: 340, height: 400)
+        popover.contentSize = NSSize(width: 420, height: 520)
         // Manage dismissal explicitly via event monitors so clicking the status bar button
         // toggles reliably without a transient close-then-reopen race.
         popover.behavior = .applicationDefined
         popover.animates = true
+        popover.appearance = themeStore.selectedTheme.nsAppearance
         popover.delegate = self
         popover.contentViewController = NSHostingController(
             rootView: PopoverContentView(
                 clipboardManager: clipboardManager,
                 appUpdater: appUpdater,
+                themeStore: themeStore,
                 uiState: uiState,
                 onSelectEntry: { [weak self] entry in
                     self?.handleSelectEntry(entry)
                 }
             )
         )
+    }
+
+    private func observeThemeChanges() {
+        themeCancellable = themeStore.$selectedTheme
+            .receive(on: RunLoop.main)
+            .sink { [weak self] theme in
+                self?.popover.appearance = theme.nsAppearance
+            }
     }
 
     @objc private func togglePopover(_ sender: Any?) {
@@ -78,7 +97,12 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             previousActiveApplication = frontmost
         }
 
-        NSApp.activate()
+        if #available(macOS 14.0, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         startDismissalMonitors()
@@ -159,6 +183,8 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
     func invalidate() {
         stopDismissalMonitors()
+        themeCancellable?.cancel()
+        themeCancellable = nil
         NSStatusBar.system.removeStatusItem(statusItem)
     }
 }

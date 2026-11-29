@@ -25,7 +25,7 @@ nonisolated enum DatabaseError: Error, LocalizedError, Sendable {
     }
 }
 
-/// Thread-safe, off-main-thread SQLite persistence manager for clipboard history.
+/// Thread-safe, off-main-thread SQLite and image-store persistence manager for clipboard history.
 nonisolated final class DatabaseManager: @unchecked Sendable {
     private static let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
@@ -41,7 +41,7 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
         closeSynchronously()
     }
 
-    /// Opens the SQLite database (creating directories and schema if needed) and loads persisted entries.
+    /// Opens the SQLite database (creating directories and migrating schema if needed) and loads entries.
     func initializeAndFetchEntries() async throws -> [ClipboardEntry] {
         try await performOnQueue {
             try self.openIfNeededLocked()
@@ -50,7 +50,7 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
     }
 
     /// Inserts a new plain-text clipboard entry inside a transaction and returns the stored model.
-    func insertEntry(content: String, createdAt: Date = Date()) async throws -> ClipboardEntry {
+    func insertTextEntry(content: String, createdAt: Date = Date()) async throws -> ClipboardEntry {
         try await performOnQueue {
             try self.openIfNeededLocked()
             guard let connection = self.db else {
@@ -58,48 +58,61 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
             }
 
             return try self.inTransactionLocked(on: connection) {
-                let sql = "INSERT INTO clipboard_entries (content, created_at) VALUES (?, ?);"
-                var statement: OpaquePointer?
-                let prepareResult = sqlite3_prepare_v2(connection, sql, -1, &statement, nil)
-                guard prepareResult == SQLITE_OK, let statement else {
-                    throw DatabaseError.prepareFailed(
-                        code: prepareResult,
-                        message: self.lastErrorMessage(on: connection)
-                    )
-                }
-                defer { sqlite3_finalize(statement) }
-
-                let bindTextResult = sqlite3_bind_text(statement, 1, content, -1, Self.sqliteTransient)
-                guard bindTextResult == SQLITE_OK else {
-                    throw DatabaseError.executionFailed(
-                        code: bindTextResult,
-                        message: self.lastErrorMessage(on: connection)
-                    )
-                }
-
-                let bindDateResult = sqlite3_bind_double(statement, 2, createdAt.timeIntervalSince1970)
-                guard bindDateResult == SQLITE_OK else {
-                    throw DatabaseError.executionFailed(
-                        code: bindDateResult,
-                        message: self.lastErrorMessage(on: connection)
-                    )
-                }
-
-                let stepResult = sqlite3_step(statement)
-                guard stepResult == SQLITE_DONE else {
-                    throw DatabaseError.executionFailed(
-                        code: stepResult,
-                        message: self.lastErrorMessage(on: connection)
-                    )
-                }
-
-                let rowID = sqlite3_last_insert_rowid(connection)
-                return ClipboardEntry(id: rowID, content: content, createdAt: createdAt)
+                try self.insertRowLocked(
+                    on: connection,
+                    kind: .text,
+                    content: content,
+                    imageFilename: nil,
+                    imageWidth: nil,
+                    imageHeight: nil,
+                    isPinned: false,
+                    createdAt: createdAt
+                )
             }
         }
     }
 
-    /// Fetches entries in descending chronological order, optionally filtered by substring match.
+    /// Saves image PNG bytes under `images/` and inserts a matching SQLite row.
+    func insertImageEntry(
+        pngData: Data,
+        width: Int,
+        height: Int,
+        createdAt: Date = Date()
+    ) async throws -> ClipboardEntry {
+        try await performOnQueue {
+            try self.openIfNeededLocked()
+            guard let connection = self.db else {
+                throw DatabaseError.databaseNotOpen
+            }
+
+            let imagesDir = try self.resolveImagesDirectoryURL()
+            let filename = "\(UUID().uuidString).png"
+            let fileURL = imagesDir.appendingPathComponent(filename, isDirectory: false)
+            try pngData.write(to: fileURL, options: .atomic)
+
+            let label = width > 0 && height > 0 ? "Image (\(width) × \(height))" : "Copied Image"
+
+            do {
+                return try self.inTransactionLocked(on: connection) {
+                    try self.insertRowLocked(
+                        on: connection,
+                        kind: .image,
+                        content: label,
+                        imageFilename: filename,
+                        imageWidth: width,
+                        imageHeight: height,
+                        isPinned: false,
+                        createdAt: createdAt
+                    )
+                }
+            } catch {
+                try? FileManager.default.removeItem(at: fileURL)
+                throw error
+            }
+        }
+    }
+
+    /// Fetches entries ordered with pinned items first, then descending by timestamp.
     func fetchEntries(matching query: String? = nil) async throws -> [ClipboardEntry] {
         try await performOnQueue {
             try self.openIfNeededLocked()
@@ -107,7 +120,7 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
         }
     }
 
-    /// Updates an entry's timestamp so it moves back to the top of descending chronological history.
+    /// Updates an entry's timestamp so it moves to the top of its section (pinned or unpinned).
     func touchEntry(id: Int64, createdAt: Date = Date()) async throws {
         try await performOnQueue {
             try self.openIfNeededLocked()
@@ -154,8 +167,8 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
         }
     }
 
-    /// Deletes a single entry from SQLite by its primary key.
-    func deleteEntry(id: Int64) async throws {
+    /// Persists the pinned/starred state of an entry.
+    func setPinned(id: Int64, isPinned: Bool) async throws {
         try await performOnQueue {
             try self.openIfNeededLocked()
             guard let connection = self.db else {
@@ -163,6 +176,55 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
             }
 
             try self.inTransactionLocked(on: connection) {
+                let sql = "UPDATE clipboard_entries SET is_pinned = ? WHERE id = ?;"
+                var statement: OpaquePointer?
+                let prepareResult = sqlite3_prepare_v2(connection, sql, -1, &statement, nil)
+                guard prepareResult == SQLITE_OK, let statement else {
+                    throw DatabaseError.prepareFailed(
+                        code: prepareResult,
+                        message: self.lastErrorMessage(on: connection)
+                    )
+                }
+                defer { sqlite3_finalize(statement) }
+
+                let bindPinResult = sqlite3_bind_int(statement, 1, isPinned ? 1 : 0)
+                guard bindPinResult == SQLITE_OK else {
+                    throw DatabaseError.executionFailed(
+                        code: bindPinResult,
+                        message: self.lastErrorMessage(on: connection)
+                    )
+                }
+
+                let bindIDResult = sqlite3_bind_int64(statement, 2, id)
+                guard bindIDResult == SQLITE_OK else {
+                    throw DatabaseError.executionFailed(
+                        code: bindIDResult,
+                        message: self.lastErrorMessage(on: connection)
+                    )
+                }
+
+                let stepResult = sqlite3_step(statement)
+                guard stepResult == SQLITE_DONE else {
+                    throw DatabaseError.executionFailed(
+                        code: stepResult,
+                        message: self.lastErrorMessage(on: connection)
+                    )
+                }
+            }
+        }
+    }
+
+    /// Deletes a single entry from SQLite and removes any associated image file.
+    func deleteEntry(id: Int64) async throws {
+        try await performOnQueue {
+            try self.openIfNeededLocked()
+            guard let connection = self.db else {
+                throw DatabaseError.databaseNotOpen
+            }
+
+            let imageFilename = try self.inTransactionLocked(on: connection) { () -> String? in
+                let filename = try self.imageFilenameLocked(forID: id, on: connection)
+
                 let sql = "DELETE FROM clipboard_entries WHERE id = ?;"
                 var statement: OpaquePointer?
                 let prepareResult = sqlite3_prepare_v2(connection, sql, -1, &statement, nil)
@@ -189,6 +251,12 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
                         message: self.lastErrorMessage(on: connection)
                     )
                 }
+
+                return filename
+            }
+
+            if let imageFilename {
+                self.removeImageFiles(named: [imageFilename])
             }
         }
     }
@@ -198,7 +266,17 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
         try? resolveDatabaseURL()
     }
 
-    /// Returns the current on-disk size (in bytes) of the SQLite file and its WAL/SHM sidecars.
+    /// Returns the on-disk URL for an image entry's stored PNG file, if any.
+    func imageURL(for entry: ClipboardEntry) -> URL? {
+        guard entry.kind == .image,
+              let filename = entry.imageFilename,
+              let imagesDir = try? resolveImagesDirectoryURL() else {
+            return nil
+        }
+        return imagesDir.appendingPathComponent(filename, isDirectory: false)
+    }
+
+    /// Returns the current on-disk size (in bytes) of the SQLite files and stored image assets.
     func fetchStorageSizeBytes() async throws -> Int64 {
         try await performOnQueue {
             try self.openIfNeededLocked()
@@ -207,7 +285,7 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
     }
 
     /// Deletes all entries whose `created_at` falls within `[startDate, endDate]` inclusive,
-    /// returning the number of deleted rows and reclaiming disk space.
+    /// cleans up associated image files, and reclaims disk space.
     func deleteEntries(from startDate: Date, to endDate: Date) async throws -> Int {
         try await performOnQueue {
             try self.openIfNeededLocked()
@@ -218,7 +296,9 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
             let lower = min(startDate.timeIntervalSince1970, endDate.timeIntervalSince1970)
             let upper = max(startDate.timeIntervalSince1970, endDate.timeIntervalSince1970)
 
-            let deletedCount = try self.inTransactionLocked(on: connection) {
+            let result = try self.inTransactionLocked(on: connection) { () -> (count: Int, filenames: [String]) in
+                let filenames = try self.imageFilenamesLocked(from: lower, to: upper, on: connection)
+
                 let sql = "DELETE FROM clipboard_entries WHERE created_at >= ? AND created_at <= ?;"
                 var statement: OpaquePointer?
                 let prepareResult = sqlite3_prepare_v2(connection, sql, -1, &statement, nil)
@@ -254,18 +334,20 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
                     )
                 }
 
-                return Int(sqlite3_changes(connection))
+                return (Int(sqlite3_changes(connection)), filenames)
             }
 
-            if deletedCount > 0 {
+            self.removeImageFiles(named: result.filenames)
+
+            if result.count > 0 {
                 try self.reclaimDiskSpaceLocked(on: connection)
             }
 
-            return deletedCount
+            return result.count
         }
     }
 
-    /// Deletes every entry from `clipboard_entries` and reclaims database storage.
+    /// Deletes every entry from `clipboard_entries`, removes stored image files, and reclaims storage.
     func clearAllEntries() async throws {
         try await performOnQueue {
             try self.openIfNeededLocked()
@@ -277,6 +359,7 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
                 try self.executeSQL("DELETE FROM clipboard_entries;", on: connection)
             }
 
+            self.removeAllImageFiles()
             try self.reclaimDiskSpaceLocked(on: connection)
         }
     }
@@ -322,6 +405,13 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
         return directoryURL.appendingPathComponent("clipboard.sqlite", isDirectory: false)
     }
 
+    private func resolveImagesDirectoryURL() throws -> URL {
+        let dbURL = try resolveDatabaseURL()
+        let imagesURL = dbURL.deletingLastPathComponent().appendingPathComponent("images", isDirectory: true)
+        try FileManager.default.createDirectory(at: imagesURL, withIntermediateDirectories: true)
+        return imagesURL
+    }
+
     private func openIfNeededLocked() throws {
         if db != nil {
             return
@@ -349,16 +439,24 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
                     """
                     CREATE TABLE IF NOT EXISTS clipboard_entries (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        kind TEXT NOT NULL DEFAULT 'text',
                         content TEXT NOT NULL,
+                        image_filename TEXT,
+                        image_width INTEGER,
+                        image_height INTEGER,
+                        is_pinned INTEGER NOT NULL DEFAULT 0,
                         created_at REAL NOT NULL
                     );
                     """,
                     on: connection
                 )
+
+                try migrateSchemaIfNeededLocked(on: connection)
+
                 try executeSQL(
                     """
-                    CREATE INDEX IF NOT EXISTS idx_clipboard_entries_created_at
-                        ON clipboard_entries (created_at DESC, id DESC);
+                    CREATE INDEX IF NOT EXISTS idx_clipboard_entries_sort
+                        ON clipboard_entries (is_pinned DESC, created_at DESC, id DESC);
                     """,
                     on: connection
                 )
@@ -371,6 +469,113 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
         }
     }
 
+    private func migrateSchemaIfNeededLocked(on connection: OpaquePointer) throws {
+        let existingColumns = try tableColumnsLocked(on: connection)
+
+        let migrations: [(column: String, sql: String)] = [
+            ("kind", "ALTER TABLE clipboard_entries ADD COLUMN kind TEXT NOT NULL DEFAULT 'text';"),
+            ("image_filename", "ALTER TABLE clipboard_entries ADD COLUMN image_filename TEXT;"),
+            ("image_width", "ALTER TABLE clipboard_entries ADD COLUMN image_width INTEGER;"),
+            ("image_height", "ALTER TABLE clipboard_entries ADD COLUMN image_height INTEGER;"),
+            ("is_pinned", "ALTER TABLE clipboard_entries ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0;"),
+        ]
+
+        for migration in migrations where !existingColumns.contains(migration.column) {
+            try executeSQL(migration.sql, on: connection)
+        }
+    }
+
+    private func tableColumnsLocked(on connection: OpaquePointer) throws -> Set<String> {
+        var statement: OpaquePointer?
+        let sql = "PRAGMA table_info(clipboard_entries);"
+        let prepareResult = sqlite3_prepare_v2(connection, sql, -1, &statement, nil)
+        guard prepareResult == SQLITE_OK, let statement else {
+            throw DatabaseError.prepareFailed(
+                code: prepareResult,
+                message: lastErrorMessage(on: connection)
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+
+        var columns: Set<String> = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let namePointer = sqlite3_column_text(statement, 1) {
+                columns.insert(String(cString: namePointer))
+            }
+        }
+        return columns
+    }
+
+    private func insertRowLocked(
+        on connection: OpaquePointer,
+        kind: ClipboardEntryKind,
+        content: String,
+        imageFilename: String?,
+        imageWidth: Int?,
+        imageHeight: Int?,
+        isPinned: Bool,
+        createdAt: Date
+    ) throws -> ClipboardEntry {
+        let sql = """
+            INSERT INTO clipboard_entries (
+                kind, content, image_filename, image_width, image_height, is_pinned, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?);
+            """
+        var statement: OpaquePointer?
+        let prepareResult = sqlite3_prepare_v2(connection, sql, -1, &statement, nil)
+        guard prepareResult == SQLITE_OK, let statement else {
+            throw DatabaseError.prepareFailed(
+                code: prepareResult,
+                message: lastErrorMessage(on: connection)
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+
+        try bindText(kind.rawValue, index: 1, on: statement, connection: connection)
+        try bindText(content, index: 2, on: statement, connection: connection)
+
+        if let imageFilename {
+            try bindText(imageFilename, index: 3, on: statement, connection: connection)
+        } else {
+            sqlite3_bind_null(statement, 3)
+        }
+
+        if let imageWidth {
+            sqlite3_bind_int(statement, 4, Int32(imageWidth))
+        } else {
+            sqlite3_bind_null(statement, 4)
+        }
+
+        if let imageHeight {
+            sqlite3_bind_int(statement, 5, Int32(imageHeight))
+        } else {
+            sqlite3_bind_null(statement, 5)
+        }
+
+        sqlite3_bind_int(statement, 6, isPinned ? 1 : 0)
+        sqlite3_bind_double(statement, 7, createdAt.timeIntervalSince1970)
+
+        let stepResult = sqlite3_step(statement)
+        guard stepResult == SQLITE_DONE else {
+            throw DatabaseError.executionFailed(
+                code: stepResult,
+                message: lastErrorMessage(on: connection)
+            )
+        }
+
+        let rowID = sqlite3_last_insert_rowid(connection)
+        return ClipboardEntry(
+            id: rowID,
+            kind: kind,
+            content: content,
+            imageFilename: imageFilename,
+            imageWidth: imageWidth,
+            imageHeight: imageHeight,
+            isPinned: isPinned,
+            createdAt: createdAt
+        )
+    }
+
     private func fetchEntriesLocked(matching query: String?) throws -> [ClipboardEntry] {
         guard let connection = db else {
             throw DatabaseError.databaseNotOpen
@@ -380,16 +585,16 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
         let sql: String
         if trimmedQuery.isEmpty {
             sql = """
-                SELECT id, content, created_at
+                SELECT id, kind, content, image_filename, image_width, image_height, is_pinned, created_at
                 FROM clipboard_entries
-                ORDER BY created_at DESC, id DESC;
+                ORDER BY is_pinned DESC, created_at DESC, id DESC;
                 """
         } else {
             sql = """
-                SELECT id, content, created_at
+                SELECT id, kind, content, image_filename, image_width, image_height, is_pinned, created_at
                 FROM clipboard_entries
                 WHERE content LIKE ? ESCAPE '\\'
-                ORDER BY created_at DESC, id DESC;
+                ORDER BY is_pinned DESC, created_at DESC, id DESC;
                 """
         }
 
@@ -406,13 +611,7 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
         if !trimmedQuery.isEmpty {
             let escaped = escapeLikePattern(trimmedQuery)
             let pattern = "%\(escaped)%"
-            let bindResult = sqlite3_bind_text(statement, 1, pattern, -1, Self.sqliteTransient)
-            guard bindResult == SQLITE_OK else {
-                throw DatabaseError.executionFailed(
-                    code: bindResult,
-                    message: lastErrorMessage(on: connection)
-                )
-            }
+            try bindText(pattern, index: 1, on: statement, connection: connection)
         }
 
         var entries: [ClipboardEntry] = []
@@ -420,15 +619,31 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
             let stepResult = sqlite3_step(statement)
             if stepResult == SQLITE_ROW {
                 let id = sqlite3_column_int64(statement, 0)
-                guard let textPointer = sqlite3_column_text(statement, 1) else {
+                let kindRaw = sqlite3_column_text(statement, 1).map { String(cString: $0) } ?? "text"
+                let kind = ClipboardEntryKind(rawValue: kindRaw) ?? .text
+                guard let contentPointer = sqlite3_column_text(statement, 2) else {
                     continue
                 }
-                let content = String(cString: textPointer)
-                let timestamp = sqlite3_column_double(statement, 2)
+                let content = String(cString: contentPointer)
+                let imageFilename = sqlite3_column_text(statement, 3).map { String(cString: $0) }
+                let imageWidth = sqlite3_column_type(statement, 4) != SQLITE_NULL
+                    ? Int(sqlite3_column_int(statement, 4))
+                    : nil
+                let imageHeight = sqlite3_column_type(statement, 5) != SQLITE_NULL
+                    ? Int(sqlite3_column_int(statement, 5))
+                    : nil
+                let isPinned = sqlite3_column_int(statement, 6) != 0
+                let timestamp = sqlite3_column_double(statement, 7)
+
                 entries.append(
                     ClipboardEntry(
                         id: id,
+                        kind: kind,
                         content: content,
+                        imageFilename: imageFilename,
+                        imageWidth: imageWidth,
+                        imageHeight: imageHeight,
+                        isPinned: isPinned,
                         createdAt: Date(timeIntervalSince1970: timestamp)
                     )
                 )
@@ -443,6 +658,87 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
         }
 
         return entries
+    }
+
+    private func imageFilenameLocked(forID id: Int64, on connection: OpaquePointer) throws -> String? {
+        let sql = "SELECT image_filename FROM clipboard_entries WHERE id = ? LIMIT 1;"
+        var statement: OpaquePointer?
+        let prepareResult = sqlite3_prepare_v2(connection, sql, -1, &statement, nil)
+        guard prepareResult == SQLITE_OK, let statement else {
+            throw DatabaseError.prepareFailed(
+                code: prepareResult,
+                message: lastErrorMessage(on: connection)
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+
+        sqlite3_bind_int64(statement, 1, id)
+        if sqlite3_step(statement) == SQLITE_ROW,
+           let pointer = sqlite3_column_text(statement, 0) {
+            return String(cString: pointer)
+        }
+        return nil
+    }
+
+    private func imageFilenamesLocked(from lower: Double, to upper: Double, on connection: OpaquePointer) throws -> [String] {
+        let sql = """
+            SELECT image_filename
+            FROM clipboard_entries
+            WHERE created_at >= ? AND created_at <= ? AND image_filename IS NOT NULL;
+            """
+        var statement: OpaquePointer?
+        let prepareResult = sqlite3_prepare_v2(connection, sql, -1, &statement, nil)
+        guard prepareResult == SQLITE_OK, let statement else {
+            throw DatabaseError.prepareFailed(
+                code: prepareResult,
+                message: lastErrorMessage(on: connection)
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+
+        sqlite3_bind_double(statement, 1, lower)
+        sqlite3_bind_double(statement, 2, upper)
+
+        var filenames: [String] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let pointer = sqlite3_column_text(statement, 0) {
+                filenames.append(String(cString: pointer))
+            }
+        }
+        return filenames
+    }
+
+    private func removeImageFiles(named filenames: [String]) {
+        guard !filenames.isEmpty, let imagesDir = try? resolveImagesDirectoryURL() else { return }
+        for filename in filenames {
+            let fileURL = imagesDir.appendingPathComponent(filename, isDirectory: false)
+            try? FileManager.default.removeItem(at: fileURL)
+        }
+    }
+
+    private func removeAllImageFiles() {
+        guard let imagesDir = try? resolveImagesDirectoryURL(),
+              let files = try? FileManager.default.contentsOfDirectory(at: imagesDir, includingPropertiesForKeys: nil) else {
+            return
+        }
+        for fileURL in files {
+            try? FileManager.default.removeItem(at: fileURL)
+        }
+    }
+
+    private func bindText(
+        _ value: String,
+        index: Int32,
+        on statement: OpaquePointer,
+        connection: OpaquePointer
+    ) throws {
+        let result = sqlite3_bind_text(statement, index, value, -1, Self.sqliteTransient)
+        guard result == SQLITE_OK else {
+            throw DatabaseError.executionFailed(
+                code: result,
+                message: lastErrorMessage(on: connection)
+            )
+        }
     }
 
     private func inTransactionLocked<T>(on connection: OpaquePointer, _ body: () throws -> T) throws -> T {
@@ -493,20 +789,34 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
             return 0
         }
 
-        let paths = [
+        let dbPaths = [
             baseURL.path,
             baseURL.path + "-wal",
             baseURL.path + "-shm",
         ]
 
         var totalBytes: Int64 = 0
-        for path in paths {
+        for path in dbPaths {
             guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
                   let fileSize = attributes[.size] as? NSNumber else {
                 continue
             }
             totalBytes += fileSize.int64Value
         }
+
+        if let imagesDir = try? resolveImagesDirectoryURL(),
+           let imageFiles = try? FileManager.default.contentsOfDirectory(
+               at: imagesDir,
+               includingPropertiesForKeys: [.fileSizeKey],
+               options: [.skipsHiddenFiles]
+           ) {
+            for fileURL in imageFiles {
+                if let fileSize = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                    totalBytes += Int64(fileSize)
+                }
+            }
+        }
+
         return totalBytes
     }
 

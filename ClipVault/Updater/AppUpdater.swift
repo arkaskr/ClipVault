@@ -1,7 +1,7 @@
 import AppKit
+import Combine
 import CryptoKit
 import Foundation
-import Observation
 
 /// Parsed semantic version for comparing app bundle versions against GitHub release tags.
 nonisolated struct SemanticVersion: Comparable, Equatable, Sendable {
@@ -83,12 +83,22 @@ nonisolated struct GitHubRelease: Decodable, Equatable, Sendable {
         SemanticVersion(tagName)
     }
 
-    /// Selects the `.zip` archive asset for macOS.
+    /// Selects the `.zip` archive asset for macOS (preferring Universal or matching architecture).
     var preferredZipAsset: Asset? {
         let zipAssets = assets.filter { $0.name.lowercased().hasSuffix(".zip") }
+        if let universal = zipAssets.first(where: { $0.name.localizedCaseInsensitiveContains("universal") }) {
+            return universal
+        }
         #if arch(arm64)
         if let armAsset = zipAssets.first(where: { $0.name.localizedCaseInsensitiveContains("arm64") }) {
             return armAsset
+        }
+        #elseif arch(x86_64)
+        if let intelAsset = zipAssets.first(where: {
+            $0.name.localizedCaseInsensitiveContains("x86_64")
+                || $0.name.localizedCaseInsensitiveContains("intel")
+        }) {
+            return intelAsset
         }
         #endif
         return zipAssets.first(where: { $0.name.localizedCaseInsensitiveContains("mac") })
@@ -135,8 +145,7 @@ nonisolated enum UpdaterError: Error, LocalizedError, Sendable {
 }
 
 /// Checks GitHub Releases for newer ClipVault versions and performs in-place self-updates.
-@Observable
-final class AppUpdater {
+final class AppUpdater: ObservableObject {
     enum Status: Equatable {
         case idle
         case checking
@@ -156,7 +165,7 @@ final class AppUpdater {
     private var periodicTimer: Timer?
     private var lastCheckDate: Date?
 
-    private(set) var status: Status = .idle
+    @Published private(set) var status: Status = .idle
 
     var currentVersionString: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
@@ -192,7 +201,7 @@ final class AppUpdater {
         guard periodicTimer == nil else { return }
 
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
             await self?.checkForUpdates(silent: true)
         }
 

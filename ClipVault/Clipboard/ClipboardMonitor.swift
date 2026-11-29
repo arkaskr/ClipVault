@@ -1,6 +1,12 @@
 import AppKit
 
-/// Polls `NSPasteboard.general` independently of the popover UI and emits newly copied plain-text strings.
+/// Payload emitted by `ClipboardMonitor` when new plain text or image data is copied.
+nonisolated enum CapturedClipboardPayload: Sendable {
+    case text(String)
+    case image(pngData: Data, width: Int, height: Int)
+}
+
+/// Polls `NSPasteboard.general` independently of the popover UI and emits newly copied text or images.
 final class ClipboardMonitor {
     /// Marker pasteboard type used to ignore writes initiated by ClipVault itself.
     static let internalWriteMarkerType = NSPasteboard.PasteboardType("com.clipvault.internal-write")
@@ -13,7 +19,7 @@ final class ClipboardMonitor {
     private var lastObservedChangeCount: Int
     private var isMonitoring = false
 
-    var onTextCopied: ((String) -> Void)?
+    var onPayloadCopied: ((CapturedClipboardPayload) -> Void)?
 
     init(pasteboard: NSPasteboard = .general, pollInterval: TimeInterval = 0.5) {
         self.pasteboard = pasteboard
@@ -61,14 +67,14 @@ final class ClipboardMonitor {
         // Record the changeCount immediately so the same clipboard event is never processed twice.
         lastObservedChangeCount = currentChangeCount
 
-        guard let text = extractPlainText(from: pasteboard) else {
+        guard let payload = extractPayload(from: pasteboard) else {
             return
         }
 
-        onTextCopied?(text)
+        onPayloadCopied?(payload)
     }
 
-    private func extractPlainText(from pasteboard: NSPasteboard) -> String? {
+    private func extractPayload(from pasteboard: NSPasteboard) -> CapturedClipboardPayload? {
         guard let types = pasteboard.types else {
             return nil
         }
@@ -78,21 +84,58 @@ final class ClipboardMonitor {
             return nil
         }
 
-        // Ignore file copies from Finder, which also attach the filename as plain text.
+        // Ignore file copies from Finder, which attach file URLs and icon/filename representations.
         if types.contains(.fileURL) || types.contains(Self.legacyFilenamesType) {
             return nil
         }
 
-        // Only capture plain text; ignore image-only or non-text clipboard items.
+        // Check for copied image data before plain text so browser "Copy Image" captures the image.
+        if let imagePayload = extractImagePayload(from: pasteboard, types: types) {
+            return imagePayload
+        }
+
         guard types.contains(.string), let text = pasteboard.string(forType: .string) else {
             return nil
         }
 
-        // Handle empty clipboard content safely.
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
 
-        return text
+        return .text(text)
+    }
+
+    private func extractImagePayload(
+        from pasteboard: NSPasteboard,
+        types: [NSPasteboard.PasteboardType]
+    ) -> CapturedClipboardPayload? {
+        if types.contains(.png), let pngData = pasteboard.data(forType: .png),
+           let bitmap = NSBitmapImageRep(data: pngData),
+           bitmap.pixelsWide > 0, bitmap.pixelsHigh > 0 {
+            return .image(pngData: pngData, width: bitmap.pixelsWide, height: bitmap.pixelsHigh)
+        }
+
+        if types.contains(.tiff), let tiffData = pasteboard.data(forType: .tiff),
+           let bitmap = NSBitmapImageRep(data: tiffData),
+           bitmap.pixelsWide > 0, bitmap.pixelsHigh > 0,
+           let pngData = bitmap.representation(using: .png, properties: [:]) {
+            return .image(pngData: pngData, width: bitmap.pixelsWide, height: bitmap.pixelsHigh)
+        }
+
+        let hasImageUTI = types.contains { type in
+            let id = type.rawValue.lowercased()
+            return id.contains("image") || id == "public.jpeg" || id == "public.heic" || id == "com.compuserve.gif"
+        }
+
+        if hasImageUTI,
+           let image = NSImage(pasteboard: pasteboard),
+           let tiffData = image.tiffRepresentation,
+           let bitmap = NSBitmapImageRep(data: tiffData),
+           bitmap.pixelsWide > 0, bitmap.pixelsHigh > 0,
+           let pngData = bitmap.representation(using: .png, properties: [:]) {
+            return .image(pngData: pngData, width: bitmap.pixelsWide, height: bitmap.pixelsHigh)
+        }
+
+        return nil
     }
 }

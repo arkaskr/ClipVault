@@ -1,20 +1,29 @@
 import AppKit
+import Combine
 import Foundation
-import Observation
 
-/// Coordinates clipboard monitoring, SQLite persistence, and UI history state.
-@Observable
-final class ClipboardManager {
+/// Filter tab shown below the search bar in the ClipVault popover.
+enum ClipboardFilterTab: String, CaseIterable, Identifiable {
+    case text = "Text"
+    case images = "Images"
+
+    var id: String { rawValue }
+}
+
+/// Coordinates clipboard monitoring, SQLite/image persistence, and UI history state.
+final class ClipboardManager: ObservableObject {
     private let databaseManager: DatabaseManager
     private let clipboardMonitor: ClipboardMonitor
+    private let imageCache = NSCache<NSNumber, NSImage>()
 
-    private(set) var entries: [ClipboardEntry] = []
-    private(set) var storageBytes: Int64 = 0
-    private(set) var storageURL: URL?
-    private(set) var lastErrorMessage: String?
-    var searchQuery: String = ""
+    @Published private(set) var entries: [ClipboardEntry] = []
+    @Published private(set) var storageBytes: Int64 = 0
+    @Published private(set) var storageURL: URL?
+    @Published private(set) var lastErrorMessage: String?
+    @Published var searchQuery: String = ""
+    @Published var selectedTab: ClipboardFilterTab = .text
 
-    /// Human-readable on-disk SQLite storage size (e.g. `24 KB`).
+    /// Human-readable on-disk SQLite + image storage size (e.g. `24 KB`).
     var formattedStorageSize: String {
         ByteCountFormatter.string(fromByteCount: storageBytes, countStyle: .file)
     }
@@ -31,13 +40,26 @@ final class ClipboardManager {
         return path
     }
 
-    /// Entries filtered instantly by `searchQuery` while preserving descending chronological order.
+    var textEntriesCount: Int {
+        entries.filter { $0.kind == .text }.count
+    }
+
+    var imageEntriesCount: Int {
+        entries.filter { $0.kind == .image }.count
+    }
+
+    /// Entries for the active tab, filtered by `searchQuery`, with pinned entries first.
     var filteredEntries: [ClipboardEntry] {
+        let targetKind: ClipboardEntryKind = selectedTab == .text ? .text : .image
+        let tabEntries = entries.filter { $0.kind == targetKind }
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            return entries
+            return tabEntries
         }
-        return entries.filter { $0.content.localizedCaseInsensitiveContains(trimmed) }
+        return tabEntries.filter { entry in
+            entry.content.localizedCaseInsensitiveContains(trimmed)
+                || (entry.dimensionsLabel?.localizedCaseInsensitiveContains(trimmed) ?? false)
+        }
     }
 
     init(
@@ -47,12 +69,13 @@ final class ClipboardManager {
         self.databaseManager = databaseManager
         self.clipboardMonitor = clipboardMonitor
         self.storageURL = databaseManager.resolvedDatabaseURL()
+        self.imageCache.countLimit = 100
     }
 
     /// Loads persisted entries and starts background-independent clipboard monitoring.
     func start() {
-        clipboardMonitor.onTextCopied = { [weak self] copiedText in
-            self?.handleCopiedText(copiedText)
+        clipboardMonitor.onPayloadCopied = { [weak self] payload in
+            self?.handleCapturedPayload(payload)
         }
         clipboardMonitor.start()
 
@@ -63,26 +86,64 @@ final class ClipboardManager {
 
     /// Stops clipboard monitoring and closes the SQLite database connection on shutdown.
     func stop() {
-        clipboardMonitor.onTextCopied = nil
+        clipboardMonitor.onPayloadCopied = nil
         clipboardMonitor.stop()
         databaseManager.closeSynchronously()
     }
 
+    /// Returns a cached `NSImage` for an image clipboard entry.
+    func image(for entry: ClipboardEntry) -> NSImage? {
+        guard entry.kind == .image else { return nil }
+        let cacheKey = NSNumber(value: entry.id)
+        if let cached = imageCache.object(forKey: cacheKey) {
+            return cached
+        }
+        guard let url = databaseManager.imageURL(for: entry),
+              let loaded = NSImage(contentsOf: url) else {
+            return nil
+        }
+        imageCache.setObject(loaded, forKey: cacheKey)
+        return loaded
+    }
+
     /// Copies the selected entry to the system pasteboard without creating a duplicate capture
-    /// and promotes the entry back to the top of history.
+    /// and promotes it to the top of its section (pinned or unpinned).
     func prepareEntryForPaste(_ entry: ClipboardEntry) {
-        clipboardMonitor.performInternalWrite { pasteboard in
-            pasteboard.clearContents()
-            let item = NSPasteboardItem()
-            item.setString(entry.content, forType: .string)
-            item.setData(Data(), forType: ClipboardMonitor.internalWriteMarkerType)
-            pasteboard.writeObjects([item])
+        switch entry.kind {
+        case .text:
+            clipboardMonitor.performInternalWrite { pasteboard in
+                pasteboard.clearContents()
+                let item = NSPasteboardItem()
+                item.setString(entry.content, forType: .string)
+                item.setData(Data(), forType: ClipboardMonitor.internalWriteMarkerType)
+                pasteboard.writeObjects([item])
+            }
+
+        case .image:
+            guard let url = databaseManager.imageURL(for: entry),
+                  let pngData = try? Data(contentsOf: url) else {
+                lastErrorMessage = "Unable to load copied image from storage."
+                return
+            }
+            let tiffData = NSImage(data: pngData)?.tiffRepresentation
+            clipboardMonitor.performInternalWrite { pasteboard in
+                pasteboard.clearContents()
+                let item = NSPasteboardItem()
+                item.setData(pngData, forType: .png)
+                if let tiffData {
+                    item.setData(tiffData, forType: .tiff)
+                }
+                item.setData(Data(), forType: ClipboardMonitor.internalWriteMarkerType)
+                pasteboard.writeObjects([item])
+            }
         }
 
         let now = Date()
-        entries.removeAll { $0.id == entry.id }
-        let promotedEntry = ClipboardEntry(id: entry.id, content: entry.content, createdAt: now)
-        entries.insert(promotedEntry, at: 0)
+        if let index = entries.firstIndex(where: { $0.id == entry.id }) {
+            let updated = entries[index].withUpdated(createdAt: now)
+            entries[index] = updated
+            entries = sortedEntries(entries)
+        }
 
         Task { [weak self] in
             guard let self else { return }
@@ -96,9 +157,29 @@ final class ClipboardManager {
         }
     }
 
-    /// Removes the entry from the UI immediately and deletes it from SQLite.
+    /// Toggles the starred/pinned state of an entry and moves pinned items to the top.
+    func togglePin(_ entry: ClipboardEntry) {
+        let newPinnedState = !entry.isPinned
+        if let index = entries.firstIndex(where: { $0.id == entry.id }) {
+            entries[index] = entries[index].withUpdated(isPinned: newPinnedState)
+            entries = sortedEntries(entries)
+        }
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.databaseManager.setPinned(id: entry.id, isPinned: newPinnedState)
+                self.lastErrorMessage = nil
+            } catch {
+                self.lastErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    /// Removes the entry from the UI immediately and deletes it from SQLite and image storage.
     func deleteEntry(_ entry: ClipboardEntry) {
         entries.removeAll { $0.id == entry.id }
+        imageCache.removeObject(forKey: NSNumber(value: entry.id))
 
         Task { [weak self] in
             guard let self else { return }
@@ -116,13 +197,19 @@ final class ClipboardManager {
     func entriesCount(from startDate: Date, to endDate: Date) -> Int {
         let lower = min(startDate, endDate)
         let upper = max(startDate, endDate)
-        return entries.count { $0.createdAt >= lower && $0.createdAt <= upper }
+        return entries.filter { $0.createdAt >= lower && $0.createdAt <= upper }.count
     }
 
     /// Deletes all entries copied within `[startDate, endDate]` from UI and SQLite.
     func deleteEntries(from startDate: Date, to endDate: Date) {
         let lower = min(startDate, endDate)
         let upper = max(startDate, endDate)
+        let removedIDs = entries
+            .filter { $0.createdAt >= lower && $0.createdAt <= upper }
+            .map(\.id)
+        for id in removedIDs {
+            imageCache.removeObject(forKey: NSNumber(value: id))
+        }
         entries.removeAll { $0.createdAt >= lower && $0.createdAt <= upper }
 
         Task { [weak self] in
@@ -137,9 +224,10 @@ final class ClipboardManager {
         }
     }
 
-    /// Removes all saved clipboard history entries from UI and SQLite.
+    /// Removes all saved clipboard history entries from UI, SQLite, and image storage.
     func clearAllEntries() {
         entries = []
+        imageCache.removeAllObjects()
 
         Task { [weak self] in
             guard let self else { return }
@@ -168,33 +256,56 @@ final class ClipboardManager {
             let persisted = try await databaseManager.initializeAndFetchEntries()
             lastErrorMessage = nil
             storageURL = databaseManager.resolvedDatabaseURL()
-            // Merge any entries captured while initial load was finishing, keeping newest first.
             let existingIDs = Set(persisted.map(\.id))
             let newlyCaptured = entries.filter { !existingIDs.contains($0.id) }
-            entries = newlyCaptured + persisted
+            entries = sortedEntries(newlyCaptured + persisted)
             await refreshStorageSize()
         } catch {
             lastErrorMessage = error.localizedDescription
         }
     }
 
-    private func handleCopiedText(_ text: String) {
+    private func handleCapturedPayload(_ payload: CapturedClipboardPayload) {
         let timestamp = Date()
         Task { [weak self] in
             guard let self else { return }
             do {
-                let savedEntry = try await self.databaseManager.insertEntry(
-                    content: text,
-                    createdAt: timestamp
-                )
+                let savedEntry: ClipboardEntry
+                switch payload {
+                case .text(let text):
+                    savedEntry = try await self.databaseManager.insertTextEntry(
+                        content: text,
+                        createdAt: timestamp
+                    )
+                case .image(let pngData, let width, let height):
+                    savedEntry = try await self.databaseManager.insertImageEntry(
+                        pngData: pngData,
+                        width: width,
+                        height: height,
+                        createdAt: timestamp
+                    )
+                }
+
                 self.lastErrorMessage = nil
                 if !self.entries.contains(where: { $0.id == savedEntry.id }) {
-                    self.entries.insert(savedEntry, at: 0)
+                    self.entries = self.sortedEntries([savedEntry] + self.entries)
                 }
                 await self.refreshStorageSize()
             } catch {
                 self.lastErrorMessage = error.localizedDescription
             }
+        }
+    }
+
+    private func sortedEntries(_ list: [ClipboardEntry]) -> [ClipboardEntry] {
+        list.sorted { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned {
+                return lhs.isPinned && !rhs.isPinned
+            }
+            if lhs.createdAt != rhs.createdAt {
+                return lhs.createdAt > rhs.createdAt
+            }
+            return lhs.id > rhs.id
         }
     }
 

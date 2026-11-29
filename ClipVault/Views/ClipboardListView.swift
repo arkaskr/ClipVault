@@ -3,9 +3,13 @@ import SwiftUI
 /// Scrollable list of clipboard history entries with empty and no-results states.
 struct ClipboardListView: View {
     let entries: [ClipboardEntry]
-    let totalCount: Int
+    let totalInTabCount: Int
+    let selectedTab: ClipboardFilterTab
     let searchQuery: String
+    let accentColor: Color
+    let imageProvider: (ClipboardEntry) -> NSImage?
     let onSelectEntry: (ClipboardEntry) -> Void
+    let onTogglePin: (ClipboardEntry) -> Void
     let onDeleteEntry: (ClipboardEntry) -> Void
 
     private var trimmedQuery: String {
@@ -13,7 +17,7 @@ struct ClipboardListView: View {
     }
 
     var body: some View {
-        if totalCount == 0 {
+        if totalInTabCount == 0 {
             emptyHistoryState
         } else if entries.isEmpty && !trimmedQuery.isEmpty {
             emptySearchState
@@ -23,7 +27,10 @@ struct ClipboardListView: View {
                     ForEach(entries) { entry in
                         ClipboardRowView(
                             entry: entry,
+                            previewImage: entry.kind == .image ? imageProvider(entry) : nil,
+                            accentColor: accentColor,
                             onSelect: { onSelectEntry(entry) },
+                            onTogglePin: { onTogglePin(entry) },
                             onDelete: { onDeleteEntry(entry) }
                         )
                     }
@@ -36,20 +43,24 @@ struct ClipboardListView: View {
 
     private var emptyHistoryState: some View {
         VStack(spacing: 10) {
-            Image(systemName: "clipboard")
+            Image(systemName: selectedTab == .text ? "clipboard" : "photo.on.rectangle")
                 .font(.system(size: 32, weight: .light))
                 .foregroundStyle(.tertiary)
                 .padding(.bottom, 2)
 
-            Text("No Clipboard History")
+            Text(selectedTab == .text ? "No Text History" : "No Copied Images")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.primary)
 
-            Text("Your copied text, links, and snippets will appear here.")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(
+                selectedTab == .text
+                    ? "Your copied text, links, and snippets will appear here."
+                    : "Screenshots and copied images will appear here."
+            )
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, 24)

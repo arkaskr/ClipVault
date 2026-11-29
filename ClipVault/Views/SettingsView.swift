@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// In-popover settings view showing storage metrics/path, time-range deletion, and Clear All.
+/// In-popover settings view showing theme options, storage metrics/path, time-range deletion, updates, and Clear All.
 struct SettingsView: View {
     private enum TimeRangePreset: String, CaseIterable, Identifiable {
         case last15Minutes = "15m"
@@ -27,13 +27,18 @@ struct SettingsView: View {
         }
     }
 
-    @Bindable var clipboardManager: ClipboardManager
-    @Bindable var appUpdater: AppUpdater
+    @ObservedObject var clipboardManager: ClipboardManager
+    @ObservedObject var appUpdater: AppUpdater
+    @ObservedObject var themeStore: ThemeStore
 
     @State private var selectedPreset: TimeRangePreset = .lastHour
     @State private var customStartDate = Date().addingTimeInterval(-60 * 60)
     @State private var customEndDate = Date()
     @State private var isConfirmingClearAll = false
+
+    private var activeTheme: AppTheme {
+        themeStore.selectedTheme
+    }
 
     private var activeRange: (start: Date, end: Date) {
         selectedPreset.resolvedRange(
@@ -50,15 +55,68 @@ struct SettingsView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
+                appearanceSection
                 storageSection
                 timeRangeDeletionSection
                 updatesSection
                 clearAllSection
             }
             .padding(14)
-            .frame(width: 340, alignment: .leading)
+            .frame(width: 420, alignment: .leading)
         }
-        .frame(width: 340)
+        .frame(width: 420)
+    }
+
+    private var appearanceSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            sectionTitle("Appearance")
+
+            HStack(spacing: 6) {
+                ForEach(AppTheme.allCases) { theme in
+                    let isSelected = themeStore.selectedTheme == theme
+                    Button {
+                        themeStore.selectedTheme = theme
+                    } label: {
+                        VStack(spacing: 5) {
+                            ZStack {
+                                Circle()
+                                    .fill(theme.swatchBackground)
+                                    .frame(width: 24, height: 24)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(Color.primary.opacity(0.18), lineWidth: 1)
+                                    )
+
+                                Circle()
+                                    .fill(theme.accentColor)
+                                    .frame(width: 10, height: 10)
+                            }
+
+                            Text(theme.displayName)
+                                .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(isSelected ? activeTheme.accentColor.opacity(0.16) : Color.clear)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(isSelected ? activeTheme.accentColor : Color.clear, lineWidth: 1.2)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity)
+            .background(cardBackground)
+            .overlay(cardBorder)
+        }
     }
 
     private var storageSection: some View {
@@ -95,7 +153,7 @@ struct SettingsView: View {
                         } label: {
                             Label("Show in Finder", systemImage: "folder")
                                 .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(activeTheme.accentColor)
                         }
                         .buttonStyle(.plain)
                     }
@@ -181,7 +239,7 @@ struct SettingsView: View {
                         .padding(.vertical, 5)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isSelected ? Color.accentColor : Color.clear)
+                                .fill(isSelected ? activeTheme.accentColor : Color.clear)
                         )
                         .contentShape(Rectangle())
                 }
@@ -242,7 +300,7 @@ struct SettingsView: View {
                             .padding(.vertical, 5)
                             .background(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(Color.accentColor)
+                                    .fill(activeTheme.accentColor)
                             )
                     }
                     .buttonStyle(.plain)
@@ -254,12 +312,12 @@ struct SettingsView: View {
                     } label: {
                         Text(appUpdater.isInstalling ? "Installing..." : (appUpdater.isChecking ? "Checking..." : "Check Now"))
                             .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(activeTheme.accentColor)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(Color.accentColor.opacity(0.12))
+                                    .fill(activeTheme.accentColor.opacity(0.14))
                             )
                     }
                     .buttonStyle(.plain)

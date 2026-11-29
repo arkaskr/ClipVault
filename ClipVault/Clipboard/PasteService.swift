@@ -10,20 +10,24 @@ enum PasteService {
     /// Activates `targetApplication` and posts Cmd+V if Accessibility permission is granted.
     static func pasteIntoApplication(_ targetApplication: NSRunningApplication?) async {
         if let targetApplication {
-            targetApplication.activate()
+            if #available(macOS 14.0, *) {
+                targetApplication.activate()
+            } else {
+                targetApplication.activate(options: .activateIgnoringOtherApps)
+            }
 
             let targetPID = targetApplication.processIdentifier
-            let deadline = ContinuousClock.now + .milliseconds(250)
-            while ContinuousClock.now < deadline {
+            let deadline = Date().addingTimeInterval(0.25)
+            while Date() < deadline {
                 if NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID {
                     break
                 }
-                try? await Task.sleep(for: .milliseconds(20))
+                try? await Task.sleep(nanoseconds: 20_000_000)
             }
         }
 
         // Allow the target window a brief moment to restore first-responder focus.
-        try? await Task.sleep(for: .milliseconds(35))
+        try? await Task.sleep(nanoseconds: 35_000_000)
 
         guard ensureAccessibilityPermission() else {
             return

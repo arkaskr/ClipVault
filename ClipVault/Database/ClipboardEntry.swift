@@ -1,21 +1,43 @@
 import Foundation
 
-/// Represents a persisted plain-text clipboard history entry.
+/// Distinguishes between plain-text and image clipboard entries.
+nonisolated enum ClipboardEntryKind: String, Codable, Sendable {
+    case text
+    case image
+}
+
+/// Represents a persisted text or image clipboard history entry.
 nonisolated struct ClipboardEntry: Identifiable, Equatable, Hashable, Sendable {
     let id: Int64
+    let kind: ClipboardEntryKind
     let content: String
+    let imageFilename: String?
+    let imageWidth: Int?
+    let imageHeight: Int?
+    let isPinned: Bool
     let createdAt: Date
 
-    /// Formats `createdAt` into a concise, human-readable local timestamp.
-    var formattedTimestamp: String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(createdAt) {
-            return createdAt.formatted(date: .omitted, time: .shortened)
-        } else if calendar.isDateInYesterday(createdAt) {
-            let time = createdAt.formatted(date: .omitted, time: .shortened)
-            return "Yesterday, \(time)"
-        } else {
-            return createdAt.formatted(date: .abbreviated, time: .shortened)
+    /// Human-readable pixel dimensions for image entries (e.g. `1920 × 1080`).
+    var dimensionsLabel: String? {
+        guard let imageWidth, let imageHeight, imageWidth > 0, imageHeight > 0 else {
+            return nil
         }
+        return "\(imageWidth) × \(imageHeight)"
+    }
+
+    func withUpdated(
+        isPinned: Bool? = nil,
+        createdAt: Date? = nil
+    ) -> ClipboardEntry {
+        ClipboardEntry(
+            id: id,
+            kind: kind,
+            content: content,
+            imageFilename: imageFilename,
+            imageWidth: imageWidth,
+            imageHeight: imageHeight,
+            isPinned: isPinned ?? self.isPinned,
+            createdAt: createdAt ?? self.createdAt
+        )
     }
 }

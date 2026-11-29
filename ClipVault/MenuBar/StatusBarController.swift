@@ -6,14 +6,16 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private let statusItem: NSStatusItem
     private let popover: NSPopover
     private let clipboardManager: ClipboardManager
+    private let appUpdater: AppUpdater
     private let uiState = PopoverUIState()
     private var previousActiveApplication: NSRunningApplication?
     private var globalMouseMonitor: Any?
     private var localKeyMonitor: Any?
     private var resignActiveObserver: NSObjectProtocol?
 
-    init(clipboardManager: ClipboardManager) {
+    init(clipboardManager: ClipboardManager, appUpdater: AppUpdater) {
         self.clipboardManager = clipboardManager
+        self.appUpdater = appUpdater
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         popover = NSPopover()
 
@@ -51,6 +53,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         popover.contentViewController = NSHostingController(
             rootView: PopoverContentView(
                 clipboardManager: clipboardManager,
+                appUpdater: appUpdater,
                 uiState: uiState,
                 onSelectEntry: { [weak self] entry in
                     self?.handleSelectEntry(entry)
@@ -79,6 +82,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         startDismissalMonitors()
+        appUpdater.checkIfNeededOnOpen()
     }
 
     private func handleSelectEntry(_ entry: ClipboardEntry) {

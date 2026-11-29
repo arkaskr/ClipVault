@@ -10,6 +10,7 @@ final class PopoverUIState {
 /// Root SwiftUI view displayed inside the ClipVault menu bar popover.
 struct PopoverContentView: View {
     @Bindable var clipboardManager: ClipboardManager
+    @Bindable var appUpdater: AppUpdater
     @Bindable var uiState: PopoverUIState
     var onSelectEntry: (ClipboardEntry) -> Void = { _ in }
 
@@ -28,13 +29,16 @@ struct PopoverContentView: View {
 
             Divider()
 
-            if let errorMessage = clipboardManager.lastErrorMessage {
+            if let errorMessage = activeErrorMessage {
                 errorBanner(errorMessage)
             }
 
             if uiState.isShowingSettings {
-                SettingsView(clipboardManager: clipboardManager)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                SettingsView(
+                    clipboardManager: clipboardManager,
+                    appUpdater: appUpdater
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ClipboardListView(
                     entries: clipboardManager.filteredEntries,
@@ -51,8 +55,18 @@ struct PopoverContentView: View {
         .frame(width: 340, height: 400)
     }
 
+    private var activeErrorMessage: String? {
+        if let dbError = clipboardManager.lastErrorMessage {
+            return dbError
+        }
+        if case .failed(let updateError) = appUpdater.status {
+            return updateError
+        }
+        return nil
+    }
+
     private var headerSection: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             if uiState.isShowingSettings {
                 Button {
                     uiState.isShowingSettings = false
@@ -82,7 +96,9 @@ struct PopoverContentView: View {
                     .foregroundStyle(.primary)
             }
 
-            Spacer()
+            Spacer(minLength: 6)
+
+            updateHeaderControl
 
             Text(clipboardManager.formattedStorageSize)
                 .font(.system(size: 11, weight: .medium))
@@ -111,6 +127,53 @@ struct PopoverContentView: View {
         }
     }
 
+    @ViewBuilder
+    private var updateHeaderControl: some View {
+        switch appUpdater.status {
+        case .updateAvailable(let release):
+            Button {
+                Task {
+                    await appUpdater.installAvailableUpdate()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("Update")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.accentColor)
+                )
+            }
+            .buttonStyle(.plain)
+            .help("Install ClipVault \(release.versionString) and restart")
+            .accessibilityLabel("Update to \(release.versionString)")
+
+        case .installing:
+            HStack(spacing: 4) {
+                ProgressView()
+                    .controlSize(.mini)
+                Text("Updating")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+            )
+
+        default:
+            EmptyView()
+        }
+    }
+
     private func errorBanner(_ message: String) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -131,11 +194,19 @@ struct PopoverContentView: View {
 }
 
 #Preview("Light") {
-    PopoverContentView(clipboardManager: ClipboardManager(), uiState: PopoverUIState())
-        .preferredColorScheme(.light)
+    PopoverContentView(
+        clipboardManager: ClipboardManager(),
+        appUpdater: AppUpdater(),
+        uiState: PopoverUIState()
+    )
+    .preferredColorScheme(.light)
 }
 
 #Preview("Dark") {
-    PopoverContentView(clipboardManager: ClipboardManager(), uiState: PopoverUIState())
-        .preferredColorScheme(.dark)
+    PopoverContentView(
+        clipboardManager: ClipboardManager(),
+        appUpdater: AppUpdater(),
+        uiState: PopoverUIState()
+    )
+    .preferredColorScheme(.dark)
 }

@@ -28,6 +28,7 @@ struct SettingsView: View {
     }
 
     @Bindable var clipboardManager: ClipboardManager
+    @Bindable var appUpdater: AppUpdater
 
     @State private var selectedPreset: TimeRangePreset = .lastHour
     @State private var customStartDate = Date().addingTimeInterval(-60 * 60)
@@ -51,6 +52,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 14) {
                 storageSection
                 timeRangeDeletionSection
+                updatesSection
                 clearAllSection
             }
             .padding(14)
@@ -206,6 +208,85 @@ struct SettingsView: View {
                 .controlSize(.small)
 
             Spacer(minLength: 0)
+        }
+    }
+
+    private var updatesSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            sectionTitle("Updates")
+
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Version \(appUpdater.currentVersionString)")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.primary)
+
+                    Text(updateStatusSubtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                if let release = appUpdater.availableRelease {
+                    Button {
+                        Task {
+                            await appUpdater.installAvailableUpdate()
+                        }
+                    } label: {
+                        Label("Install \(release.versionString)", systemImage: "arrow.down.circle.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.accentColor)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Button {
+                        Task {
+                            await appUpdater.checkForUpdates(silent: false)
+                        }
+                    } label: {
+                        Text(appUpdater.isInstalling ? "Installing..." : (appUpdater.isChecking ? "Checking..." : "Check Now"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.accentColor.opacity(0.12))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(appUpdater.isChecking || appUpdater.isInstalling)
+                }
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(cardBackground)
+            .overlay(cardBorder)
+        }
+    }
+
+    private var updateStatusSubtitle: String {
+        switch appUpdater.status {
+        case .idle:
+            return "Checks GitHub Releases automatically"
+        case .checking:
+            return "Checking GitHub Releases..."
+        case .upToDate:
+            return "You're up to date"
+        case .updateAvailable(let release):
+            return "v\(release.versionString) available on GitHub"
+        case .installing(let version):
+            return "Installing v\(version)..."
+        case .failed(let message):
+            return message
         }
     }
 

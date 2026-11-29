@@ -1,8 +1,9 @@
 import AppKit
 
-/// Manages the native macOS application lifecycle, clipboard engine, and menu bar integration.
+/// Manages the native macOS application lifecycle, clipboard engine, updater, and menu bar integration.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var clipboardManager: ClipboardManager?
+    private var appUpdater: AppUpdater?
     private var statusBarController: StatusBarController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -13,12 +14,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         manager.start()
         clipboardManager = manager
 
-        statusBarController = StatusBarController(clipboardManager: manager)
+        let updater = AppUpdater()
+        updater.start()
+        appUpdater = updater
+
+        statusBarController = StatusBarController(
+            clipboardManager: manager,
+            appUpdater: updater
+        )
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         statusBarController?.invalidate()
         statusBarController = nil
+
+        appUpdater?.stop()
+        appUpdater = nil
 
         clipboardManager?.stop()
         clipboardManager = nil

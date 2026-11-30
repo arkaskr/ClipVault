@@ -1,10 +1,12 @@
 import AppKit
 
-/// Manages the native macOS application lifecycle, clipboard engine, updater, theme, and menu bar integration.
+/// Manages the native macOS application lifecycle, clipboard engine, shortcuts, updater, and menu bar.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var clipboardManager: ClipboardManager?
     private var appUpdater: AppUpdater?
     private var themeStore: ThemeStore?
+    private var shortcutStore: ShortcutStore?
+    private var hotKeyManager: HotKeyManager?
     private var statusBarController: StatusBarController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -22,16 +24,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let themes = ThemeStore()
         themeStore = themes
 
+        let shortcuts = ShortcutStore()
+        shortcutStore = shortcuts
+
+        let hotKeys = HotKeyManager(shortcutStore: shortcuts)
+        hotKeys.start()
+        hotKeyManager = hotKeys
+
         statusBarController = StatusBarController(
             clipboardManager: manager,
             appUpdater: updater,
-            themeStore: themes
+            themeStore: themes,
+            shortcutStore: shortcuts,
+            hotKeyManager: hotKeys
         )
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         statusBarController?.invalidate()
         statusBarController = nil
+
+        hotKeyManager?.stop()
+        hotKeyManager = nil
 
         appUpdater?.stop()
         appUpdater = nil

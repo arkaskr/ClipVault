@@ -74,8 +74,8 @@ final class ClipboardManager: ObservableObject {
 
     /// Loads persisted entries and starts background-independent clipboard monitoring.
     func start() {
-        clipboardMonitor.onPayloadCopied = { [weak self] payload in
-            self?.handleCapturedPayload(payload)
+        clipboardMonitor.onPayloadsCopied = { [weak self] payloads in
+            self?.handleCapturedPayloads(payloads)
         }
         clipboardMonitor.start()
 
@@ -86,7 +86,7 @@ final class ClipboardManager: ObservableObject {
 
     /// Stops clipboard monitoring and closes the SQLite database connection on shutdown.
     func stop() {
-        clipboardMonitor.onPayloadCopied = nil
+        clipboardMonitor.onPayloadsCopied = nil
         clipboardMonitor.stop()
         databaseManager.closeSynchronously()
     }
@@ -265,30 +265,37 @@ final class ClipboardManager: ObservableObject {
         }
     }
 
-    private func handleCapturedPayload(_ payload: CapturedClipboardPayload) {
-        let timestamp = Date()
+    private func handleCapturedPayloads(_ payloads: [CapturedClipboardPayload]) {
+        let baseTimestamp = Date()
         Task { [weak self] in
             guard let self else { return }
             do {
-                let savedEntry: ClipboardEntry
-                switch payload {
-                case .text(let text):
-                    savedEntry = try await self.databaseManager.insertTextEntry(
-                        content: text,
-                        createdAt: timestamp
-                    )
-                case .image(let pngData, let width, let height):
-                    savedEntry = try await self.databaseManager.insertImageEntry(
-                        pngData: pngData,
-                        width: width,
-                        height: height,
-                        createdAt: timestamp
-                    )
+                var inserted: [ClipboardEntry] = []
+                for (offset, payload) in payloads.enumerated() {
+                    let timestamp = baseTimestamp.addingTimeInterval(TimeInterval(offset) * 0.001)
+                    let savedEntry: ClipboardEntry
+                    switch payload {
+                    case .text(let text):
+                        savedEntry = try await self.databaseManager.insertTextEntry(
+                            content: text,
+                            createdAt: timestamp
+                        )
+                    case .image(let pngData, let width, let height):
+                        savedEntry = try await self.databaseManager.insertImageEntry(
+                            pngData: pngData,
+                            width: width,
+                            height: height,
+                            createdAt: timestamp
+                        )
+                    }
+                    if !self.entries.contains(where: { $0.id == savedEntry.id }) {
+                        inserted.append(savedEntry)
+                    }
                 }
 
                 self.lastErrorMessage = nil
-                if !self.entries.contains(where: { $0.id == savedEntry.id }) {
-                    self.entries = self.sortedEntries([savedEntry] + self.entries)
+                if !inserted.isEmpty {
+                    self.entries = self.sortedEntries(inserted.reversed() + self.entries)
                 }
                 await self.refreshStorageSize()
             } catch {

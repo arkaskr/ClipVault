@@ -3,6 +3,9 @@ import SwiftUI
 /// Compact search input used to filter saved clipboard entries.
 struct SearchBarView: View {
     @Binding var text: String
+    var focusTrigger: Int = 0
+
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         HStack(spacing: 8) {
@@ -10,9 +13,10 @@ struct SearchBarView: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
 
-            TextField("Search clipboard history...", text: $text)
+            TextField("Type to search clipboard...", text: $text)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
+                .focused($isFocused)
 
             if !text.isEmpty {
                 Button {
@@ -37,5 +41,17 @@ struct SearchBarView: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
+        .onAppear {
+            requestFocus()
+        }
+        .onChange(of: focusTrigger) { _ in
+            requestFocus()
+        }
+    }
+
+    private func requestFocus() {
+        DispatchQueue.main.async {
+            isFocused = true
+        }
     }
 }

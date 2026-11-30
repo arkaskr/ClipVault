@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// In-popover settings view showing theme options, storage metrics/path, time-range deletion, updates, and Clear All.
+/// In-popover settings view showing theme options, customizable shortcuts, storage, time-range deletion, updates, and Clear All.
 struct SettingsView: View {
     private enum TimeRangePreset: String, CaseIterable, Identifiable {
         case last15Minutes = "15m"
@@ -30,6 +30,9 @@ struct SettingsView: View {
     @ObservedObject var clipboardManager: ClipboardManager
     @ObservedObject var appUpdater: AppUpdater
     @ObservedObject var themeStore: ThemeStore
+    @ObservedObject var shortcutStore: ShortcutStore
+    let hotKeyManager: HotKeyManager
+    @ObservedObject var uiState: PopoverUIState
 
     @State private var selectedPreset: TimeRangePreset = .lastHour
     @State private var customStartDate = Date().addingTimeInterval(-60 * 60)
@@ -56,6 +59,7 @@ struct SettingsView: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
                 appearanceSection
+                shortcutsSection
                 storageSection
                 timeRangeDeletionSection
                 updatesSection
@@ -117,6 +121,72 @@ struct SettingsView: View {
             .background(cardBackground)
             .overlay(cardBorder)
         }
+    }
+
+    private var shortcutsSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                sectionTitle("Shortcuts")
+                Spacer()
+                Button("Reset Defaults") {
+                    shortcutStore.resetToDefaults()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(activeTheme.accentColor)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                shortcutRow(for: .openPopup)
+
+                Divider()
+
+                Toggle(isOn: $shortcutStore.globalQuickPasteEnabled) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Global Quick-Paste Shortcuts")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.primary)
+                        Text("Allow Paste Item 1–9 shortcuts even when popup is closed")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+
+                Divider()
+
+                ForEach(ShortcutAction.pasteSlotActions) { action in
+                    shortcutRow(for: action)
+                }
+
+                Divider()
+
+                ForEach(ShortcutAction.utilityActions) { action in
+                    shortcutRow(for: action)
+                }
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(cardBackground)
+            .overlay(cardBorder)
+        }
+    }
+
+    private func shortcutRow(for action: ShortcutAction) -> some View {
+        ShortcutRecorderRow(
+            action: action,
+            currentShortcut: shortcutStore.shortcut(for: action),
+            accentColor: activeTheme.accentColor,
+            requiresModifier: true,
+            onShortcutChanged: { updated in
+                shortcutStore.setShortcut(updated, for: action)
+            },
+            onRecordingStateChanged: { recording in
+                uiState.isRecordingShortcut = recording
+                hotKeyManager.setPaused(recording)
+            }
+        )
     }
 
     private var storageSection: some View {

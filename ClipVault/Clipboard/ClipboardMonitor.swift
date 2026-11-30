@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 /// Payload emitted by `ClipboardMonitor` when new plain text or image data is copied.
 nonisolated enum CapturedClipboardPayload: Sendable {
@@ -19,7 +20,7 @@ final class ClipboardMonitor {
     private var lastObservedChangeCount: Int
     private var isMonitoring = false
 
-    var onPayloadCopied: ((CapturedClipboardPayload) -> Void)?
+    var onPayloadsCopied: (([CapturedClipboardPayload]) -> Void)?
 
     init(pasteboard: NSPasteboard = .general, pollInterval: TimeInterval = 0.5) {
         self.pasteboard = pasteboard
@@ -67,42 +68,84 @@ final class ClipboardMonitor {
         // Record the changeCount immediately so the same clipboard event is never processed twice.
         lastObservedChangeCount = currentChangeCount
 
-        guard let payload = extractPayload(from: pasteboard) else {
+        let payloads = extractPayloads(from: pasteboard)
+        guard !payloads.isEmpty else {
             return
         }
 
-        onPayloadCopied?(payload)
+        onPayloadsCopied?(payloads)
     }
 
-    private func extractPayload(from pasteboard: NSPasteboard) -> CapturedClipboardPayload? {
+    private func extractPayloads(from pasteboard: NSPasteboard) -> [CapturedClipboardPayload] {
         guard let types = pasteboard.types else {
-            return nil
+            return []
         }
 
         // Ignore writes initiated by ClipVault itself.
         if types.contains(Self.internalWriteMarkerType) {
-            return nil
+            return []
         }
 
-        // Ignore file copies from Finder, which attach file URLs and icon/filename representations.
+        // Handle Finder file copies: capture image files (PNG, JPEG, HEIC, etc.) and ignore non-image files.
         if types.contains(.fileURL) || types.contains(Self.legacyFilenamesType) {
-            return nil
+            return extractImageFilePayloads(from: pasteboard)
         }
 
         // Check for copied image data before plain text so browser "Copy Image" captures the image.
         if let imagePayload = extractImagePayload(from: pasteboard, types: types) {
-            return imagePayload
+            return [imagePayload]
         }
 
         guard types.contains(.string), let text = pasteboard.string(forType: .string) else {
-            return nil
+            return []
         }
 
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return nil
+            return []
         }
 
-        return .text(text)
+        return [.text(text)]
+    }
+
+    private func extractImageFilePayloads(from pasteboard: NSPasteboard) -> [CapturedClipboardPayload] {
+        let urls = (pasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL]) ?? []
+
+        var payloads: [CapturedClipboardPayload] = []
+
+        for url in urls where url.isFileURL {
+            let resourceValues = try? url.resourceValues(forKeys: [.contentTypeKey, .isDirectoryKey])
+            if resourceValues?.isDirectory == true {
+                continue
+            }
+
+            let utType = resourceValues?.contentType ?? UTType(filenameExtension: url.pathExtension)
+            guard let utType, utType.conforms(to: .image) else {
+                continue
+            }
+
+            if utType.conforms(to: .png),
+               let rawPNG = try? Data(contentsOf: url),
+               let bitmap = NSBitmapImageRep(data: rawPNG),
+               bitmap.pixelsWide > 0,
+               bitmap.pixelsHigh > 0 {
+                payloads.append(.image(pngData: rawPNG, width: bitmap.pixelsWide, height: bitmap.pixelsHigh))
+                continue
+            }
+
+            if let image = NSImage(contentsOf: url),
+               let tiffData = image.tiffRepresentation,
+               let bitmap = NSBitmapImageRep(data: tiffData),
+               bitmap.pixelsWide > 0,
+               bitmap.pixelsHigh > 0,
+               let pngData = bitmap.representation(using: .png, properties: [:]) {
+                payloads.append(.image(pngData: pngData, width: bitmap.pixelsWide, height: bitmap.pixelsHigh))
+            }
+        }
+
+        return payloads
     }
 
     private func extractImagePayload(

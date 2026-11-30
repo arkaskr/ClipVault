@@ -159,11 +159,11 @@ final class AppUpdater: ObservableObject {
         string: "https://api.github.com/repos/arkaskr/ClipVault/releases/latest"
     )!
     private static let checkInterval: TimeInterval = 4 * 60 * 60
-    private static let popoverThrottleInterval: TimeInterval = 30 * 60
 
     private let session: URLSession
     private var periodicTimer: Timer?
-    private var lastCheckDate: Date?
+    private var cachedETag: String?
+    private var cachedLatestRelease: GitHubRelease?
 
     @Published private(set) var status: Status = .idle
 
@@ -196,12 +196,11 @@ final class AppUpdater: ObservableObject {
         self.session = session
     }
 
-    /// Starts an initial delayed check and a periodic background check for updates.
+    /// Starts an immediate initial check and a periodic background check for updates.
     func start() {
         guard periodicTimer == nil else { return }
 
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
             await self?.checkForUpdates(silent: true)
         }
 
@@ -220,12 +219,9 @@ final class AppUpdater: ObservableObject {
         periodicTimer = nil
     }
 
-    /// Triggers a throttled update check when the user opens the popover.
+    /// Triggers an update check every time the user opens the popover or cursor popup.
     func checkIfNeededOnOpen() {
         guard !isInstalling, !isChecking else { return }
-        if let lastCheckDate, Date().timeIntervalSince(lastCheckDate) < Self.popoverThrottleInterval {
-            return
-        }
         Task { [weak self] in
             await self?.checkForUpdates(silent: true)
         }
@@ -236,13 +232,12 @@ final class AppUpdater: ObservableObject {
         guard !isInstalling, !isChecking else { return }
 
         let previousRelease = availableRelease
-        if !silent || previousRelease == nil {
+        if !silent || status == .idle {
             status = .checking
         }
 
         do {
             let release = try await fetchLatestRelease()
-            lastCheckDate = Date()
 
             if isNewerRelease(release), release.preferredZipAsset != nil {
                 status = .updateAvailable(release)
@@ -295,6 +290,9 @@ final class AppUpdater: ObservableObject {
         var request = URLRequest(url: Self.latestReleaseURL)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("ClipVault/\(currentVersionString)", forHTTPHeaderField: "User-Agent")
+        if let cachedETag {
+            request.setValue(cachedETag, forHTTPHeaderField: "If-None-Match")
+        }
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 15
 
@@ -302,11 +300,21 @@ final class AppUpdater: ObservableObject {
         guard let httpResponse = response as? HTTPURLResponse else {
             throw UpdaterError.invalidResponse
         }
+
+        if httpResponse.statusCode == 304, let cachedLatestRelease {
+            return cachedLatestRelease
+        }
+
         guard (200..<300).contains(httpResponse.statusCode) else {
             throw UpdaterError.httpError(statusCode: httpResponse.statusCode)
         }
 
-        return try JSONDecoder().decode(GitHubRelease.self, from: data)
+        let decoded = try JSONDecoder().decode(GitHubRelease.self, from: data)
+        if let etag = httpResponse.value(forHTTPHeaderField: "ETag") {
+            cachedETag = etag
+        }
+        cachedLatestRelease = decoded
+        return decoded
     }
 
     private func isNewerRelease(_ release: GitHubRelease) -> Bool {

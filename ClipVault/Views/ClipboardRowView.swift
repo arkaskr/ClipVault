@@ -1,10 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// Displays a single saved text or image clipboard entry with Star/Pin and Delete actions.
+/// Displays a single saved text or image clipboard entry with its shortcut badge, Star/Pin, and Delete actions.
 struct ClipboardRowView: View {
     let entry: ClipboardEntry
     let previewImage: NSImage?
+    let shortcutLabel: String?
+    let isSelected: Bool
     let accentColor: Color
     let onSelect: () -> Void
     let onTogglePin: () -> Void
@@ -23,12 +25,24 @@ struct ClipboardRowView: View {
             }
             .buttonStyle(.plain)
 
-            HStack(spacing: 2) {
+            HStack(spacing: 3) {
+                if let shortcutLabel {
+                    Text(shortcutLabel)
+                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(isSelected ? accentColor : .secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(Color.primary.opacity(0.06))
+                        )
+                }
+
                 Button(action: onTogglePin) {
                     Image(systemName: entry.isPinned ? "star.fill" : "star")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(pinForegroundColor)
-                        .frame(width: 26, height: 26)
+                        .frame(width: 24, height: 24)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(isPinHovered ? Color.yellow.opacity(0.14) : Color.clear)
@@ -46,7 +60,7 @@ struct ClipboardRowView: View {
                     Image(systemName: "trash")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(isDeleteHovered ? Color.red : Color.secondary)
-                        .frame(width: 26, height: 26)
+                        .frame(width: 24, height: 24)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(isDeleteHovered ? Color.red.opacity(0.12) : Color.clear)
@@ -69,7 +83,7 @@ struct ClipboardRowView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(rowBorderColor, lineWidth: 1)
+                .strokeBorder(rowBorderColor, lineWidth: isSelected ? 1.3 : 1)
         )
         .onHover { hovering in
             isHovered = hovering
@@ -92,7 +106,7 @@ struct ClipboardRowView: View {
                     Image(nsImage: previewImage)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: 150, maxHeight: 84)
+                        .frame(maxWidth: 135, maxHeight: 78)
                         .background(Color.primary.opacity(0.05))
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .overlay(
@@ -131,6 +145,9 @@ struct ClipboardRowView: View {
     }
 
     private var rowBackgroundColor: Color {
+        if isSelected {
+            return accentColor.opacity(0.15)
+        }
         if entry.isPinned {
             return accentColor.opacity(isHovered ? 0.12 : 0.08)
         }
@@ -138,6 +155,9 @@ struct ClipboardRowView: View {
     }
 
     private var rowBorderColor: Color {
+        if isSelected {
+            return accentColor.opacity(0.55)
+        }
         if entry.isPinned {
             return accentColor.opacity(isHovered ? 0.35 : 0.22)
         }

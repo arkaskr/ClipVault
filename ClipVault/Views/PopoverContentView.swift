@@ -1,18 +1,28 @@
 import Combine
 import SwiftUI
 
-/// Tracks ephemeral popover UI navigation state.
+/// Tracks ephemeral popover and cursor popup navigation state.
 final class PopoverUIState: ObservableObject {
     @Published var isShowingSettings = false
+    @Published var isRecordingShortcut = false
+    @Published var selectedIndex = 0
+    @Published var focusTrigger = 0
+
+    func requestSearchFocus() {
+        focusTrigger &+= 1
+    }
 }
 
-/// Root SwiftUI view displayed inside the ClipVault menu bar popover.
+/// Root SwiftUI view displayed inside both the ClipVault menu bar popover and cursor popup.
 struct PopoverContentView: View {
     @ObservedObject var clipboardManager: ClipboardManager
     @ObservedObject var appUpdater: AppUpdater
     @ObservedObject var themeStore: ThemeStore
+    @ObservedObject var shortcutStore: ShortcutStore
+    let hotKeyManager: HotKeyManager
     @ObservedObject var uiState: PopoverUIState
     var onSelectEntry: (ClipboardEntry) -> Void = { _ in }
+    var onQuitApp: () -> Void = {}
 
     private var activeTheme: AppTheme {
         themeStore.selectedTheme
@@ -26,9 +36,12 @@ struct PopoverContentView: View {
                 .padding(.bottom, 10)
 
             if !uiState.isShowingSettings {
-                SearchBarView(text: $clipboardManager.searchQuery)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 8)
+                SearchBarView(
+                    text: $clipboardManager.searchQuery,
+                    focusTrigger: uiState.focusTrigger
+                )
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
 
                 tabSelector
                     .padding(.horizontal, 14)
@@ -45,7 +58,10 @@ struct PopoverContentView: View {
                 SettingsView(
                     clipboardManager: clipboardManager,
                     appUpdater: appUpdater,
-                    themeStore: themeStore
+                    themeStore: themeStore,
+                    shortcutStore: shortcutStore,
+                    hotKeyManager: hotKeyManager,
+                    uiState: uiState
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -56,7 +72,13 @@ struct PopoverContentView: View {
                         : clipboardManager.imageEntriesCount,
                     selectedTab: clipboardManager.selectedTab,
                     searchQuery: clipboardManager.searchQuery,
+                    selectedIndex: uiState.selectedIndex,
                     accentColor: activeTheme.accentColor,
+                    shortcutForSlot: { slotIndex in
+                        let actions = ShortcutAction.pasteSlotActions
+                        guard slotIndex >= 0, slotIndex < actions.count else { return nil }
+                        return shortcutStore.shortcut(for: actions[slotIndex])?.displayString
+                    },
                     imageProvider: { entry in
                         clipboardManager.image(for: entry)
                     },
@@ -69,12 +91,22 @@ struct PopoverContentView: View {
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                Divider()
+
+                footerBar
             }
         }
         .frame(width: 420, height: 520)
         .background(activeTheme.backgroundTint)
         .tint(activeTheme.accentColor)
         .preferredColorScheme(activeTheme.preferredColorScheme)
+        .onChange(of: clipboardManager.searchQuery) { _ in
+            uiState.selectedIndex = 0
+        }
+        .onChange(of: clipboardManager.selectedTab) { _ in
+            uiState.selectedIndex = 0
+        }
     }
 
     private var activeErrorMessage: String? {
@@ -92,6 +124,7 @@ struct PopoverContentView: View {
             if uiState.isShowingSettings {
                 Button {
                     uiState.isShowingSettings = false
+                    uiState.requestSearchFocus()
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "chevron.left")
@@ -116,6 +149,18 @@ struct PopoverContentView: View {
                 Text("ClipVault")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.primary)
+
+                if let popupShortcut = shortcutStore.shortcut(for: .openPopup) {
+                    Text(popupShortcut.displayString)
+                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(Color.primary.opacity(0.06))
+                        )
+                }
             }
 
             Spacer(minLength: 6)
@@ -136,6 +181,9 @@ struct PopoverContentView: View {
 
             Button {
                 uiState.isShowingSettings.toggle()
+                if !uiState.isShowingSettings {
+                    uiState.requestSearchFocus()
+                }
             } label: {
                 Image(systemName: uiState.isShowingSettings ? "gearshape.fill" : "gearshape")
                     .font(.system(size: 13, weight: .medium))
@@ -184,6 +232,62 @@ struct PopoverContentView: View {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(Color.primary.opacity(0.07))
         )
+    }
+
+    private var footerBar: some View {
+        HStack(spacing: 10) {
+            footerActionButton(
+                title: "Clear",
+                shortcut: shortcutStore.shortcut(for: .clearHistory)?.displayString,
+                isDisabled: clipboardManager.entries.isEmpty
+            ) {
+                clipboardManager.clearAllEntries()
+            }
+
+            footerActionButton(
+                title: "Settings",
+                shortcut: shortcutStore.shortcut(for: .openSettings)?.displayString,
+                isDisabled: false
+            ) {
+                uiState.isShowingSettings = true
+            }
+
+            Spacer(minLength: 0)
+
+            footerActionButton(
+                title: "Quit",
+                shortcut: shortcutStore.shortcut(for: .quitApp)?.displayString,
+                isDisabled: false,
+                action: onQuitApp
+            )
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+    }
+
+    private func footerActionButton(
+        title: String,
+        shortcut: String?,
+        isDisabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                if let shortcut {
+                    Text(shortcut)
+                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                        .opacity(0.7)
+                }
+            }
+            .foregroundStyle(isDisabled ? Color.secondary.opacity(0.5) : Color.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
     }
 
     @ViewBuilder
@@ -253,20 +357,26 @@ struct PopoverContentView: View {
 }
 
 #Preview("Light") {
+    let shortcuts = ShortcutStore()
     PopoverContentView(
         clipboardManager: ClipboardManager(),
         appUpdater: AppUpdater(),
         themeStore: ThemeStore(),
+        shortcutStore: shortcuts,
+        hotKeyManager: HotKeyManager(shortcutStore: shortcuts),
         uiState: PopoverUIState()
     )
     .preferredColorScheme(.light)
 }
 
 #Preview("Dark") {
+    let shortcuts = ShortcutStore()
     PopoverContentView(
         clipboardManager: ClipboardManager(),
         appUpdater: AppUpdater(),
         themeStore: ThemeStore(),
+        shortcutStore: shortcuts,
+        hotKeyManager: HotKeyManager(shortcutStore: shortcuts),
         uiState: PopoverUIState()
     )
     .preferredColorScheme(.dark)

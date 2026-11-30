@@ -1,12 +1,14 @@
 import SwiftUI
 
-/// Scrollable list of clipboard history entries with empty and no-results states.
+/// Scrollable list of clipboard history entries with shortcut badges, keyboard selection, and empty states.
 struct ClipboardListView: View {
     let entries: [ClipboardEntry]
     let totalInTabCount: Int
     let selectedTab: ClipboardFilterTab
     let searchQuery: String
+    let selectedIndex: Int
     let accentColor: Color
+    let shortcutForSlot: (Int) -> String?
     let imageProvider: (ClipboardEntry) -> NSImage?
     let onSelectEntry: (ClipboardEntry) -> Void
     let onTogglePin: (ClipboardEntry) -> Void
@@ -22,21 +24,32 @@ struct ClipboardListView: View {
         } else if entries.isEmpty && !trimmedQuery.isEmpty {
             emptySearchState
         } else {
-            ScrollView {
-                LazyVStack(spacing: 6) {
-                    ForEach(entries) { entry in
-                        ClipboardRowView(
-                            entry: entry,
-                            previewImage: entry.kind == .image ? imageProvider(entry) : nil,
-                            accentColor: accentColor,
-                            onSelect: { onSelectEntry(entry) },
-                            onTogglePin: { onTogglePin(entry) },
-                            onDelete: { onDeleteEntry(entry) }
-                        )
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 6) {
+                        ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                            ClipboardRowView(
+                                entry: entry,
+                                previewImage: entry.kind == .image ? imageProvider(entry) : nil,
+                                shortcutLabel: index < 9 ? shortcutForSlot(index) : nil,
+                                isSelected: index == selectedIndex,
+                                accentColor: accentColor,
+                                onSelect: { onSelectEntry(entry) },
+                                onTogglePin: { onTogglePin(entry) },
+                                onDelete: { onDeleteEntry(entry) }
+                            )
+                            .id(entry.id)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+                .onChange(of: selectedIndex) { newIndex in
+                    guard newIndex >= 0, newIndex < entries.count else { return }
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        proxy.scrollTo(entries[newIndex].id, anchor: .center)
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
             }
         }
     }
@@ -55,7 +68,7 @@ struct ClipboardListView: View {
             Text(
                 selectedTab == .text
                     ? "Your copied text, links, and snippets will appear here."
-                    : "Screenshots and copied images will appear here."
+                    : "Screenshots and copied image files will appear here."
             )
             .font(.system(size: 12))
             .foregroundStyle(.secondary)

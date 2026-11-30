@@ -34,14 +34,14 @@
       "build-settings": {
         "ARCHS": "$(ARCHS_STANDARD)",
         "CODE_SIGN_STYLE": "Automatic",
-        "CURRENT_PROJECT_VERSION": "4",
+        "CURRENT_PROJECT_VERSION": "5",
         "DEVELOPMENT_TEAM": "2YKQ94QS53",
         "ENABLE_APP_SANDBOX": "NO",
         "ENABLE_PREVIEWS": "YES",
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_KEY_CFBundleDisplayName": "ClipVault",
         "LD_RUNPATH_SEARCH_PATHS": "@executable_path/../Frameworks",
-        "MARKETING_VERSION": "1.0.3",
+        "MARKETING_VERSION": "1.0.4",
         "OTHER_LDFLAGS": [
           "$(inherited)",
           "-lsqlite3",

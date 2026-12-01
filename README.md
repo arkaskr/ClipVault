@@ -2,7 +2,7 @@
 
 A fast, lightweight, native macOS clipboard manager built with **Swift**, **SwiftUI**, **AppKit**, and **SQLite**.
 
-ClipVault runs quietly in your menu bar, captures everything you copy—both **plain text** and **images** (including screenshots and image files copied in Finder)—persists your history locally in SQLite, and lets you search and paste items right where you're typing with **`⌥⇧V`**.
+ClipVault runs quietly in your menu bar, saves copied **text** and **images** locally, and lets you search and paste anything right where you're typing with **`⌥⇧V`**.
 
 [![macOS](https://img.shields.io/badge/macOS-12.0%2B-blue.svg)](https://github.com/arkaskr/ClipVault/releases)
 [![Architecture](https://img.shields.io/badge/Arch-Universal%20(Apple%20Silicon%20%2B%20Intel)-lightgrey.svg)](https://github.com/arkaskr/ClipVault/releases)
@@ -16,47 +16,49 @@ ClipVault runs quietly in your menu bar, captures everything you copy—both **p
 
 | Text History | Image History |
 | :---: | :---: |
-| ![ClipVault Menu Bar Popover - Text History](./image1.png) | ![ClipVault Menu Bar Popover - Image History](./image2.png) |
+| ![ClipVault Menu Bar Popover - Text History](./docs/screenshots/menubar-text.png) | ![ClipVault Menu Bar Popover - Image History](./docs/screenshots/menubar-images.png) |
 
 ### Floating Cursor Popup (`⌥⇧V` at Active Input)
 
 | Floating Popup — Text | Floating Popup — Images |
 | :---: | :---: |
-| ![ClipVault Floating Cursor Popup - Text](./image3.png) | ![ClipVault Floating Cursor Popup - Images](./image4.png) |
+| ![ClipVault Floating Cursor Popup - Text](./docs/screenshots/popup-text.png) | ![ClipVault Floating Cursor Popup - Images](./docs/screenshots/popup-images.png) |
+
+### Settings, Themes & Custom Shortcuts
+
+<p align="center">
+  <img src="./docs/screenshots/settings.png" alt="ClipVault Settings, Themes, and Shortcuts" width="420" />
+</p>
 
 ---
 
 ## Features
 
-- **Menu Bar + Floating Cursor Popup (`⌥⇧V`)**: Click the menu bar icon anytime, or press `⌥⇧V` in any app to open ClipVault right below your active text caret or input box.
-- **Text & Image History**:
-  - Captures all copied plain text (URLs, snippets, OTPs, tokens, code).
-  - Captures copied images from screenshots (`⌘⌃⇧4`), browser *Copy Image*, and image files copied directly in **Finder** (`PNG`, `JPEG`, `HEIC`, `GIF`, `TIFF`, etc.).
-- **Dedicated `Text | Images` Toggle & Instant Search**: Filter saved text or images instantaneously as you type.
-- **Click or Shortcut to Paste**: Clicking any item (or pressing `⌘1`–`⌘9` / `↑` `↓` `↩`) copies it back to the clipboard, promotes it to the top of its section, closes the popup, and pastes directly into the app you were using.
-- **Star / Pin to Top**: Pin frequently used snippets or images so they always stay at the top of your history.
-- **Fully Customizable Shortcuts**: Rebind **every** shortcut in Settings—including the global popup trigger (`⌥⇧V`), Paste Item `1`–`9`, tab switching, Settings, Clear History, and Quit—with optional global quick-paste mode.
-- **5 Built-in Themes**: Switch between **System**, **Midnight**, **Graphite**, **Paper**, and **Ocean** in Settings.
-- **Permanent Local SQLite Storage + Space Management**:
-  - Stored locally at `~/Library/Application Support/ClipVault/clipboard.sqlite` (WAL mode) and `images/`.
-  - Live storage size badge in the header and Settings, **Show in Finder**, bulk **Delete by Time Range** (`15m`, `1h`, `24h`, `7d`, or custom date/time range), and **Clear All History** (with `VACUUM` space reclamation).
-- **Native GitHub Self-Updater**: Automatically checks [GitHub Releases](https://github.com/arkaskr/ClipVault/releases) on launch and every time you open ClipVault (using `ETag` conditional requests), displaying an inline **Update** button when a newer version is available, verifying SHA-256 + code signature, and restarting into the new version.
-- **Universal macOS Compatibility**: Runs natively on **macOS 12.0 (Monterey)+** on both **Apple Silicon (`arm64`)** and **Intel (`x86_64`)** Macs.
+- **Menu bar & cursor popup** — Open ClipVault from the menu bar or press `⌥⇧V` anywhere to pop it up right where you're typing.
+- **Saves text and images** — Captures copied text, screenshots, browser images, and image files copied in Finder.
+- **Separate Text & Images tabs** — Quickly switch between copied text and images with live search filtering.
+- **Click or shortcut to paste** — Click any item (or press `⌘1`–`⌘9` / `↑` `↓` `↩`) to paste it straight into your active app.
+- **Star / Pin to top** — Star important items so they always stay pinned at the top.
+- **Customizable shortcuts** — Change every shortcut in Settings, including the popup shortcut and paste slots `1`–`9`.
+- **5 built-in themes** — Switch between System, Midnight, Graphite, Paper, and Ocean.
+- **Local SQLite storage** — All data stays on your Mac with storage size tracking, time-range delete, and Clear All.
+- **Auto-updates via GitHub** — Checks GitHub Releases automatically when opened and installs updates with one click.
+- **Works on older Macs** — Universal build (`Apple Silicon` + `Intel`) supporting macOS 12.0 and newer.
 
 ---
 
 ## Installation
 
 1. Download the latest `.zip` archive from [**GitHub Releases**](https://github.com/arkaskr/ClipVault/releases).
-2. Unzip and drag **`ClipVault.app`** into your **`/Applications`** folder.
+2. Unzip and drag **`ClipVault.app`** into **`/Applications`**.
 3. Launch **ClipVault** — a clipboard icon will appear in your macOS menu bar.
-4. *(For auto-paste & caret positioning)* When prompted on your first paste, grant permission in **System Settings → Privacy & Security → Accessibility** for **ClipVault**.
+4. When prompted on first paste, enable **ClipVault** under **System Settings → Privacy & Security → Accessibility** so auto-paste and cursor positioning work.
 
 ---
 
 ## Default Keyboard Shortcuts
 
-All shortcuts below can be modified or cleared in **Settings → Shortcuts**:
+Every shortcut can be customized or cleared in **Settings → Shortcuts**:
 
 | Action | Default Shortcut | Scope |
 | :--- | :---: | :--- |
@@ -75,7 +77,7 @@ All shortcuts below can be modified or cleared in **Settings → Shortcuts**:
 
 ### Requirements
 - macOS with Xcode installed (`MACOSX_DEPLOYMENT_TARGET = 12.0`)
-- No third-party package managers or external dependencies required (uses native `SwiftUI`, `AppKit`, `Carbon`, `CryptoKit`, and `SQLite3`)
+- Zero third-party dependencies (built with native `SwiftUI`, `AppKit`, `Carbon`, `CryptoKit`, and `SQLite3`)
 
 ### Build in Xcode
 1. Clone the repository:
@@ -135,11 +137,11 @@ ClipVault/
 
 ## Data Storage & Uninstalling
 
-ClipVault stores all history locally on your Mac and never sends clipboard data anywhere:
+ClipVault stores all history locally on your Mac:
 - **Database**: `~/Library/Application Support/ClipVault/clipboard.sqlite`
 - **Copied Images**: `~/Library/Application Support/ClipVault/images/`
 
 To uninstall completely:
-1. Click **Clear All History** in Settings (or click **Show in Finder** to locate the data folder).
+1. Click **Clear All History** in Settings (or **Show in Finder** to open the data folder).
 2. Quit ClipVault and move `ClipVault.app` to the Trash.
-3. Remove `~/Library/Application Support/ClipVault` if desired.
+3. Delete `~/Library/Application Support/ClipVault` if desired.

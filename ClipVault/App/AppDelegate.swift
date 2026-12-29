@@ -3,6 +3,7 @@ import AppKit
 /// Manages the native macOS application lifecycle, clipboard engine, shortcuts, updater, and menu bar.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var clipboardManager: ClipboardManager?
+    private var syncCoordinator: SyncCoordinator?
     private var appUpdater: AppUpdater?
     private var themeStore: ThemeStore?
     private var shortcutStore: ShortcutStore?
@@ -16,6 +17,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let manager = ClipboardManager()
         manager.start()
         clipboardManager = manager
+
+        let sync = SyncCoordinator(clipboardManager: manager)
+        sync.start()
+        syncCoordinator = sync
 
         let updater = AppUpdater()
         updater.start()
@@ -33,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         statusBarController = StatusBarController(
             clipboardManager: manager,
+            syncCoordinator: sync,
             appUpdater: updater,
             themeStore: themes,
             shortcutStore: shortcuts,
@@ -49,6 +55,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         appUpdater?.stop()
         appUpdater = nil
+
+        syncCoordinator?.stop()
+        syncCoordinator = nil
 
         clipboardManager?.stop()
         clipboardManager = nil

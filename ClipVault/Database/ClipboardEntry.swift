@@ -6,6 +6,12 @@ nonisolated enum ClipboardEntryKind: String, Codable, Sendable {
     case image
 }
 
+/// Identifies where a clipboard entry originated.
+nonisolated enum ClipboardEntrySource: String, Codable, Sendable {
+    case local
+    case android
+}
+
 /// Represents a persisted text or image clipboard history entry.
 nonisolated struct ClipboardEntry: Identifiable, Equatable, Hashable, Sendable {
     let id: Int64
@@ -16,6 +22,35 @@ nonisolated struct ClipboardEntry: Identifiable, Equatable, Hashable, Sendable {
     let imageHeight: Int?
     let isPinned: Bool
     let createdAt: Date
+    let source: ClipboardEntrySource
+    let deviceName: String?
+    let contentHash: String?
+
+    init(
+        id: Int64,
+        kind: ClipboardEntryKind,
+        content: String,
+        imageFilename: String?,
+        imageWidth: Int?,
+        imageHeight: Int?,
+        isPinned: Bool,
+        createdAt: Date,
+        source: ClipboardEntrySource = .local,
+        deviceName: String? = nil,
+        contentHash: String? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.content = content
+        self.imageFilename = imageFilename
+        self.imageWidth = imageWidth
+        self.imageHeight = imageHeight
+        self.isPinned = isPinned
+        self.createdAt = createdAt
+        self.source = source
+        self.deviceName = deviceName
+        self.contentHash = contentHash
+    }
 
     /// Human-readable pixel dimensions for image entries (e.g. `1920 × 1080`).
     var dimensionsLabel: String? {
@@ -37,7 +72,10 @@ nonisolated struct ClipboardEntry: Identifiable, Equatable, Hashable, Sendable {
             imageWidth: imageWidth,
             imageHeight: imageHeight,
             isPinned: isPinned ?? self.isPinned,
-            createdAt: createdAt ?? self.createdAt
+            createdAt: createdAt ?? self.createdAt,
+            source: source,
+            deviceName: deviceName,
+            contentHash: contentHash
         )
     }
 }

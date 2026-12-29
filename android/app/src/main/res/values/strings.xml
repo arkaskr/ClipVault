@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ClipVault</string>
+    <string name="share_label">Send to ClipVault</string>
+    <string name="tile_label">Send Clip</string>
+    <string name="notification_channel_sync">Phone Sync</string>
+    <string name="notification_channel_sync_desc">Keeps ClipVault connected to your Mac over Wi-Fi or hotspot</string>
+    <string name="notification_action_send_clipboard">Send Clipboard</string>
+    <string name="accessibility_service_desc">Optional helper that detects copied text and sends it automatically to your paired Mac ClipVault.</string>
+</resources>

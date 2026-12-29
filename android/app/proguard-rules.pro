@@ -1,0 +1,3 @@
+-keepattributes *Annotation*, Signature
+-keep class kotlinx.serialization.** { *; }
+-keep class com.clipvault.android.network.** { *; }

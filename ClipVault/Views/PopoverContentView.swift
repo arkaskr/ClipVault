@@ -16,6 +16,7 @@ final class PopoverUIState: ObservableObject {
 /// Root SwiftUI view displayed inside both the ClipVault menu bar popover and cursor popup.
 struct PopoverContentView: View {
     @ObservedObject var clipboardManager: ClipboardManager
+    @ObservedObject var syncCoordinator: SyncCoordinator
     @ObservedObject var appUpdater: AppUpdater
     @ObservedObject var themeStore: ThemeStore
     @ObservedObject var shortcutStore: ShortcutStore
@@ -57,6 +58,7 @@ struct PopoverContentView: View {
             if uiState.isShowingSettings {
                 SettingsView(
                     clipboardManager: clipboardManager,
+                    syncCoordinator: syncCoordinator,
                     appUpdater: appUpdater,
                     themeStore: themeStore,
                     shortcutStore: shortcutStore,
@@ -164,6 +166,24 @@ struct PopoverContentView: View {
             }
 
             Spacer(minLength: 6)
+
+            if syncCoordinator.isPhoneConnected {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(Color.green)
+                        .frame(width: 6, height: 6)
+                    Image(systemName: "iphone")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                )
+                .help(syncCoordinator.statusSummary)
+            }
 
             updateHeaderControl
 
@@ -358,8 +378,10 @@ struct PopoverContentView: View {
 
 #Preview("Light") {
     let shortcuts = ShortcutStore()
+    let manager = ClipboardManager()
     PopoverContentView(
-        clipboardManager: ClipboardManager(),
+        clipboardManager: manager,
+        syncCoordinator: SyncCoordinator(clipboardManager: manager),
         appUpdater: AppUpdater(),
         themeStore: ThemeStore(),
         shortcutStore: shortcuts,
@@ -371,8 +393,10 @@ struct PopoverContentView: View {
 
 #Preview("Dark") {
     let shortcuts = ShortcutStore()
+    let manager = ClipboardManager()
     PopoverContentView(
-        clipboardManager: ClipboardManager(),
+        clipboardManager: manager,
+        syncCoordinator: SyncCoordinator(clipboardManager: manager),
         appUpdater: AppUpdater(),
         themeStore: ThemeStore(),
         shortcutStore: shortcuts,

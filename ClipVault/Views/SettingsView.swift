@@ -28,6 +28,7 @@ struct SettingsView: View {
     }
 
     @ObservedObject var clipboardManager: ClipboardManager
+    @ObservedObject var syncCoordinator: SyncCoordinator
     @ObservedObject var appUpdater: AppUpdater
     @ObservedObject var themeStore: ThemeStore
     @ObservedObject var shortcutStore: ShortcutStore
@@ -38,6 +39,7 @@ struct SettingsView: View {
     @State private var customStartDate = Date().addingTimeInterval(-60 * 60)
     @State private var customEndDate = Date()
     @State private var isConfirmingClearAll = false
+    @State private var isShowingPairingQR = false
 
     private var activeTheme: AppTheme {
         themeStore.selectedTheme
@@ -58,6 +60,7 @@ struct SettingsView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
+                phoneSyncSection
                 appearanceSection
                 shortcutsSection
                 storageSection
@@ -69,6 +72,129 @@ struct SettingsView: View {
             .frame(width: 420, alignment: .leading)
         }
         .frame(width: 420)
+    }
+
+    private var phoneSyncSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            sectionTitle("Phone Sync (Android)")
+
+            VStack(alignment: .leading, spacing: 10) {
+                Toggle(isOn: $syncCoordinator.isSyncEnabled) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Enable Local Sync Server")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.primary)
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(syncStatusColor)
+                                .frame(width: 6, height: 6)
+                            Text(syncCoordinator.statusSummary)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+
+                if syncCoordinator.isSyncEnabled {
+                    Divider()
+
+                    Toggle(isOn: $syncCoordinator.autoCopyToClipboard) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Auto-copy Incoming Clips")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.primary)
+                            Text("Place synced text or images on your clipboard for instant ⌘V")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+
+                    Divider()
+
+                    HStack(spacing: 8) {
+                        Button {
+                            syncCoordinator.refreshPairingInfo()
+                            isShowingPairingQR.toggle()
+                        } label: {
+                            Label(
+                                isShowingPairingQR ? "Hide Pairing QR" : "Show Pairing QR",
+                                systemImage: "qrcode"
+                            )
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(activeTheme.accentColor)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(activeTheme.accentColor.opacity(0.14))
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Spacer(minLength: 6)
+
+                        Button("Reset Token") {
+                            syncCoordinator.unpairAndResetToken()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .help("Revokes previously paired phones and generates a new QR code")
+                    }
+
+                    if isShowingPairingQR {
+                        VStack(spacing: 8) {
+                            if let qrImage = syncCoordinator.pairingQRImage {
+                                Image(nsImage: qrImage)
+                                    .interpolation(.none)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: 170, height: 170)
+                                    .padding(10)
+                                    .background(Color.white)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+
+                            Text("Scan this QR code in the ClipVault Android app")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+
+                            if !syncCoordinator.localAddresses.isEmpty {
+                                Text("IP: \(syncCoordinator.localAddresses.joined(separator: ", ")) · Port \(syncCoordinator.listeningPort)")
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 4)
+                    }
+                }
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(cardBackground)
+            .overlay(cardBorder)
+        }
+    }
+
+    private var syncStatusColor: Color {
+        switch syncCoordinator.serverState {
+        case .listening:
+            return syncCoordinator.isPhoneConnected ? .green : .orange
+        case .starting:
+            return .yellow
+        case .failed:
+            return .red
+        case .stopped:
+            return .secondary
+        }
     }
 
     private var appearanceSection: some View {

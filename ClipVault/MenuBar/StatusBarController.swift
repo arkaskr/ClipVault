@@ -15,6 +15,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private let statusItem: NSStatusItem
     private let popover: NSPopover
     private let clipboardManager: ClipboardManager
+    private let syncCoordinator: SyncCoordinator
     private let appUpdater: AppUpdater
     private let themeStore: ThemeStore
     private let shortcutStore: ShortcutStore
@@ -35,12 +36,14 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
     init(
         clipboardManager: ClipboardManager,
+        syncCoordinator: SyncCoordinator,
         appUpdater: AppUpdater,
         themeStore: ThemeStore,
         shortcutStore: ShortcutStore,
         hotKeyManager: HotKeyManager
     ) {
         self.clipboardManager = clipboardManager
+        self.syncCoordinator = syncCoordinator
         self.appUpdater = appUpdater
         self.themeStore = themeStore
         self.shortcutStore = shortcutStore
@@ -86,6 +89,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private func makeRootView() -> PopoverContentView {
         PopoverContentView(
             clipboardManager: clipboardManager,
+            syncCoordinator: syncCoordinator,
             appUpdater: appUpdater,
             themeStore: themeStore,
             shortcutStore: shortcutStore,

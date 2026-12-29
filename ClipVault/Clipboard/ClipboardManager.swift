@@ -176,6 +176,83 @@ final class ClipboardManager: ObservableObject {
         }
     }
 
+    /// Stores a clip received from a paired Android device, deduplicating by content hash,
+    /// and optionally places it directly on the macOS clipboard for immediate `⌘V`.
+    func receiveRemoteClip(
+        _ clip: IncomingRemoteClip,
+        autoCopyToPasteboard: Bool
+    ) async -> ClipUploadResponse {
+        do {
+            if try await databaseManager.entryExists(withContentHash: clip.contentHash) {
+                return ClipUploadResponse(status: "ok", deduplicated: true, id: nil)
+            }
+
+            let savedEntry: ClipboardEntry
+            switch clip.payload {
+            case .text(let text):
+                savedEntry = try await databaseManager.insertTextEntry(
+                    content: text,
+                    createdAt: clip.createdAt,
+                    source: .android,
+                    deviceName: clip.deviceName,
+                    contentHash: clip.contentHash
+                )
+                if autoCopyToPasteboard {
+                    clipboardMonitor.performInternalWrite { pasteboard in
+                        pasteboard.clearContents()
+                        let item = NSPasteboardItem()
+                        item.setString(text, forType: .string)
+                        item.setData(Data(), forType: ClipboardMonitor.internalWriteMarkerType)
+                        pasteboard.writeObjects([item])
+                    }
+                }
+
+            case .image(let data, let fileExtension, let width, let height):
+                savedEntry = try await databaseManager.insertImageEntry(
+                    imageData: data,
+                    fileExtension: fileExtension,
+                    width: width,
+                    height: height,
+                    createdAt: clip.createdAt,
+                    source: .android,
+                    deviceName: clip.deviceName,
+                    contentHash: clip.contentHash
+                )
+                if autoCopyToPasteboard {
+                    let nsImage = NSImage(data: data)
+                    let pngData = fileExtension == "png"
+                        ? data
+                        : (nsImage?.tiffRepresentation.flatMap {
+                            NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:])
+                        })
+                    let tiffData = nsImage?.tiffRepresentation
+                    clipboardMonitor.performInternalWrite { pasteboard in
+                        pasteboard.clearContents()
+                        let item = NSPasteboardItem()
+                        if let pngData {
+                            item.setData(pngData, forType: .png)
+                        }
+                        if let tiffData {
+                            item.setData(tiffData, forType: .tiff)
+                        }
+                        item.setData(Data(), forType: ClipboardMonitor.internalWriteMarkerType)
+                        pasteboard.writeObjects([item])
+                    }
+                }
+            }
+
+            lastErrorMessage = nil
+            if !entries.contains(where: { $0.id == savedEntry.id }) {
+                entries = sortedEntries([savedEntry] + entries)
+            }
+            await refreshStorageSize()
+            return ClipUploadResponse(status: "ok", deduplicated: false, id: savedEntry.id)
+        } catch {
+            lastErrorMessage = error.localizedDescription
+            return ClipUploadResponse(status: "error", deduplicated: false, id: nil)
+        }
+    }
+
     /// Removes the entry from the UI immediately and deletes it from SQLite and image storage.
     func deleteEntry(_ entry: ClipboardEntry) {
         entries.removeAll { $0.id == entry.id }

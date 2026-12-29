@@ -50,7 +50,13 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
     }
 
     /// Inserts a new plain-text clipboard entry inside a transaction and returns the stored model.
-    func insertTextEntry(content: String, createdAt: Date = Date()) async throws -> ClipboardEntry {
+    func insertTextEntry(
+        content: String,
+        createdAt: Date = Date(),
+        source: ClipboardEntrySource = .local,
+        deviceName: String? = nil,
+        contentHash: String? = nil
+    ) async throws -> ClipboardEntry {
         try await performOnQueue {
             try self.openIfNeededLocked()
             guard let connection = self.db else {
@@ -66,18 +72,25 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
                     imageWidth: nil,
                     imageHeight: nil,
                     isPinned: false,
-                    createdAt: createdAt
+                    createdAt: createdAt,
+                    source: source,
+                    deviceName: deviceName,
+                    contentHash: contentHash
                 )
             }
         }
     }
 
-    /// Saves image PNG bytes under `images/` and inserts a matching SQLite row.
+    /// Saves image bytes under `images/` (preserving extension such as `png` or `jpg`) and inserts a matching SQLite row.
     func insertImageEntry(
-        pngData: Data,
+        imageData: Data,
+        fileExtension: String = "png",
         width: Int,
         height: Int,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        source: ClipboardEntrySource = .local,
+        deviceName: String? = nil,
+        contentHash: String? = nil
     ) async throws -> ClipboardEntry {
         try await performOnQueue {
             try self.openIfNeededLocked()
@@ -85,10 +98,12 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
                 throw DatabaseError.databaseNotOpen
             }
 
+            let sanitizedExt = fileExtension.lowercased().trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+            let resolvedExt = sanitizedExt.isEmpty ? "png" : sanitizedExt
             let imagesDir = try self.resolveImagesDirectoryURL()
-            let filename = "\(UUID().uuidString).png"
+            let filename = "\(UUID().uuidString).\(resolvedExt)"
             let fileURL = imagesDir.appendingPathComponent(filename, isDirectory: false)
-            try pngData.write(to: fileURL, options: .atomic)
+            try imageData.write(to: fileURL, options: .atomic)
 
             let label = width > 0 && height > 0 ? "Image (\(width) × \(height))" : "Copied Image"
 
@@ -102,13 +117,54 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
                         imageWidth: width,
                         imageHeight: height,
                         isPinned: false,
-                        createdAt: createdAt
+                        createdAt: createdAt,
+                        source: source,
+                        deviceName: deviceName,
+                        contentHash: contentHash
                     )
                 }
             } catch {
                 try? FileManager.default.removeItem(at: fileURL)
                 throw error
             }
+        }
+    }
+
+    /// Convenience wrapper preserving the existing PNG-focused call signature.
+    func insertImageEntry(
+        pngData: Data,
+        width: Int,
+        height: Int,
+        createdAt: Date = Date()
+    ) async throws -> ClipboardEntry {
+        try await insertImageEntry(
+            imageData: pngData,
+            fileExtension: "png",
+            width: width,
+            height: height,
+            createdAt: createdAt
+        )
+    }
+
+    /// Returns `true` if an entry with `contentHash` already exists (for idempotent remote sync).
+    func entryExists(withContentHash contentHash: String) async throws -> Bool {
+        try await performOnQueue {
+            try self.openIfNeededLocked()
+            guard let connection = self.db else {
+                throw DatabaseError.databaseNotOpen
+            }
+            let sql = "SELECT 1 FROM clipboard_entries WHERE content_hash = ? LIMIT 1;"
+            var statement: OpaquePointer?
+            let prepareResult = sqlite3_prepare_v2(connection, sql, -1, &statement, nil)
+            guard prepareResult == SQLITE_OK, let statement else {
+                throw DatabaseError.prepareFailed(
+                    code: prepareResult,
+                    message: self.lastErrorMessage(on: connection)
+                )
+            }
+            defer { sqlite3_finalize(statement) }
+            try self.bindText(contentHash, index: 1, on: statement, connection: connection)
+            return sqlite3_step(statement) == SQLITE_ROW
         }
     }
 
@@ -445,7 +501,10 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
                         image_width INTEGER,
                         image_height INTEGER,
                         is_pinned INTEGER NOT NULL DEFAULT 0,
-                        created_at REAL NOT NULL
+                        created_at REAL NOT NULL,
+                        source TEXT NOT NULL DEFAULT 'local',
+                        device_name TEXT,
+                        content_hash TEXT
                     );
                     """,
                     on: connection
@@ -457,6 +516,14 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
                     """
                     CREATE INDEX IF NOT EXISTS idx_clipboard_entries_sort
                         ON clipboard_entries (is_pinned DESC, created_at DESC, id DESC);
+                    """,
+                    on: connection
+                )
+
+                try executeSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_clipboard_entries_hash
+                        ON clipboard_entries (content_hash);
                     """,
                     on: connection
                 )
@@ -478,6 +545,9 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
             ("image_width", "ALTER TABLE clipboard_entries ADD COLUMN image_width INTEGER;"),
             ("image_height", "ALTER TABLE clipboard_entries ADD COLUMN image_height INTEGER;"),
             ("is_pinned", "ALTER TABLE clipboard_entries ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0;"),
+            ("source", "ALTER TABLE clipboard_entries ADD COLUMN source TEXT NOT NULL DEFAULT 'local';"),
+            ("device_name", "ALTER TABLE clipboard_entries ADD COLUMN device_name TEXT;"),
+            ("content_hash", "ALTER TABLE clipboard_entries ADD COLUMN content_hash TEXT;"),
         ]
 
         for migration in migrations where !existingColumns.contains(migration.column) {
@@ -514,12 +584,16 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
         imageWidth: Int?,
         imageHeight: Int?,
         isPinned: Bool,
-        createdAt: Date
+        createdAt: Date,
+        source: ClipboardEntrySource = .local,
+        deviceName: String? = nil,
+        contentHash: String? = nil
     ) throws -> ClipboardEntry {
         let sql = """
             INSERT INTO clipboard_entries (
-                kind, content, image_filename, image_width, image_height, is_pinned, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?);
+                kind, content, image_filename, image_width, image_height,
+                is_pinned, created_at, source, device_name, content_hash
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """
         var statement: OpaquePointer?
         let prepareResult = sqlite3_prepare_v2(connection, sql, -1, &statement, nil)
@@ -554,6 +628,19 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
 
         sqlite3_bind_int(statement, 6, isPinned ? 1 : 0)
         sqlite3_bind_double(statement, 7, createdAt.timeIntervalSince1970)
+        try bindText(source.rawValue, index: 8, on: statement, connection: connection)
+
+        if let deviceName {
+            try bindText(deviceName, index: 9, on: statement, connection: connection)
+        } else {
+            sqlite3_bind_null(statement, 9)
+        }
+
+        if let contentHash {
+            try bindText(contentHash, index: 10, on: statement, connection: connection)
+        } else {
+            sqlite3_bind_null(statement, 10)
+        }
 
         let stepResult = sqlite3_step(statement)
         guard stepResult == SQLITE_DONE else {
@@ -572,7 +659,10 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
             imageWidth: imageWidth,
             imageHeight: imageHeight,
             isPinned: isPinned,
-            createdAt: createdAt
+            createdAt: createdAt,
+            source: source,
+            deviceName: deviceName,
+            contentHash: contentHash
         )
     }
 
@@ -585,13 +675,15 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
         let sql: String
         if trimmedQuery.isEmpty {
             sql = """
-                SELECT id, kind, content, image_filename, image_width, image_height, is_pinned, created_at
+                SELECT id, kind, content, image_filename, image_width, image_height,
+                       is_pinned, created_at, source, device_name, content_hash
                 FROM clipboard_entries
                 ORDER BY is_pinned DESC, created_at DESC, id DESC;
                 """
         } else {
             sql = """
-                SELECT id, kind, content, image_filename, image_width, image_height, is_pinned, created_at
+                SELECT id, kind, content, image_filename, image_width, image_height,
+                       is_pinned, created_at, source, device_name, content_hash
                 FROM clipboard_entries
                 WHERE content LIKE ? ESCAPE '\\'
                 ORDER BY is_pinned DESC, created_at DESC, id DESC;
@@ -634,6 +726,10 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
                     : nil
                 let isPinned = sqlite3_column_int(statement, 6) != 0
                 let timestamp = sqlite3_column_double(statement, 7)
+                let sourceRaw = sqlite3_column_text(statement, 8).map { String(cString: $0) } ?? "local"
+                let source = ClipboardEntrySource(rawValue: sourceRaw) ?? .local
+                let deviceName = sqlite3_column_text(statement, 9).map { String(cString: $0) }
+                let contentHash = sqlite3_column_text(statement, 10).map { String(cString: $0) }
 
                 entries.append(
                     ClipboardEntry(
@@ -644,7 +740,10 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
                         imageWidth: imageWidth,
                         imageHeight: imageHeight,
                         isPinned: isPinned,
-                        createdAt: Date(timeIntervalSince1970: timestamp)
+                        createdAt: Date(timeIntervalSince1970: timestamp),
+                        source: source,
+                        deviceName: deviceName,
+                        contentHash: contentHash
                     )
                 )
             } else if stepResult == SQLITE_DONE {

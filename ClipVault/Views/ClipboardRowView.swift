@@ -26,6 +26,14 @@ struct ClipboardRowView: View {
             .buttonStyle(.plain)
 
             HStack(spacing: 3) {
+                if entry.source == .android {
+                    Image(systemName: "iphone")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(accentColor)
+                        .help(entry.deviceName.map { "Synced from \($0)" } ?? "Synced from Android")
+                        .accessibilityLabel("Synced from phone")
+                }
+
                 if let shortcutLabel {
                     Text(shortcutLabel)
                         .font(.system(size: 10.5, weight: .medium, design: .rounded))

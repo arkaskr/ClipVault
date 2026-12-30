@@ -1,7 +1,6 @@
 package com.clipvault.android
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -10,7 +9,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
-import com.clipvault.android.service.ClipboardCaptureActivity
 import com.clipvault.android.service.SyncForegroundService
 import com.clipvault.android.ui.navigation.AppNavGraph
 import com.clipvault.android.ui.theme.ClipVaultTheme
@@ -38,9 +36,6 @@ class MainActivity : ComponentActivity() {
                 AppNavGraph(
                     repository = app.syncRepository,
                     updater = app.appUpdater,
-                    onSendCurrentClipboard = {
-                        startActivity(Intent(this, ClipboardCaptureActivity::class.java))
-                    },
                 )
             }
         }

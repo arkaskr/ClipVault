@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.ContentPasteGo
 import androidx.compose.material.icons.filled.LaptopMac
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
@@ -64,7 +63,6 @@ fun HomeScreen(
     viewModel: HomeViewModel,
     onOpenPairing: () -> Unit,
     onOpenSettings: () -> Unit,
-    onSendCurrentClipboard: () -> Unit,
 ) {
     val connectionState by viewModel.connectionState.collectAsState()
     val updateStatus by viewModel.updateStatus.collectAsState()
@@ -106,9 +104,6 @@ fun HomeScreen(
                 actions = {
                     IconButton(onClick = { viewModel.reconnectAndFlush() }) {
                         Icon(Icons.Default.Refresh, contentDescription = "Reconnect")
-                    }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings")
                     }
                 },
             )
@@ -308,20 +303,13 @@ fun HomeScreen(
                 }
             }
 
-            // Quick Actions row when paired
+            // Quick Actions row when paired (Re-pair & Settings only)
             if (pairing != null) {
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        QuickActionTile(
-                            icon = Icons.Default.ContentPasteGo,
-                            label = "Send Clipboard",
-                            accent = MaterialTheme.colorScheme.primary,
-                            onClick = onSendCurrentClipboard,
-                            modifier = Modifier.weight(1f),
-                        )
                         QuickActionTile(
                             icon = Icons.Default.QrCodeScanner,
                             label = "Re-pair",

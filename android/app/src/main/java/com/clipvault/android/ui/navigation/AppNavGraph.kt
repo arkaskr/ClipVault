@@ -24,7 +24,6 @@ private object Routes {
 fun AppNavGraph(
     repository: SyncRepository,
     updater: AppUpdater,
-    onSendCurrentClipboard: () -> Unit,
 ) {
     val navController = rememberNavController()
 
@@ -35,7 +34,6 @@ fun AppNavGraph(
                 viewModel = vm,
                 onOpenPairing = { navController.navigate(Routes.PAIRING) },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                onSendCurrentClipboard = onSendCurrentClipboard,
             )
         }
         composable(Routes.PAIRING) {

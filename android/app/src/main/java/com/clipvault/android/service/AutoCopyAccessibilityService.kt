@@ -11,7 +11,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Optional Tier-2 helper (off by default). When enabled by the user in Settings,
- * listens for copy-related UI events and briefly triggers clipboard capture.
+ * watches for Copy button clicks / clipboard confirmation banners and briefly triggers
+ * `ClipboardCaptureActivity` to read and sync the copied text to Mac.
  */
 class AutoCopyAccessibilityService : AccessibilityService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -20,10 +21,17 @@ class AutoCopyAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val now = System.currentTimeMillis()
-        if (now - lastTriggerMs < 1500L) return
+        if (now - lastTriggerMs < 1200L) return
 
-        val joined = event.text.joinToString(" ").lowercase()
-        val looksLikeCopyEvent = joined.contains("copied") || joined.contains("copy")
+        val textJoined = event.text.joinToString(" ").lowercase()
+        val contentDesc = event.contentDescription?.toString()?.lowercase().orEmpty()
+        val combined = "$textJoined $contentDesc"
+
+        val looksLikeCopyEvent =
+            combined.contains("copied") ||
+                combined.contains("copy") ||
+                combined.contains("clipboard")
+
         if (!looksLikeCopyEvent) return
 
         val app = application as? ClipVaultApp ?: return
@@ -32,7 +40,10 @@ class AutoCopyAccessibilityService : AccessibilityService() {
             if (!settings.syncEnabled || !settings.autoCopyAccessibility) return@launch
 
             lastTriggerMs = now
-            val captureIntent = Intent(this@AutoCopyAccessibilityService, ClipboardCaptureActivity::class.java).apply {
+            val captureIntent = Intent(
+                this@AutoCopyAccessibilityService,
+                ClipboardCaptureActivity::class.java,
+            ).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             startActivity(captureIntent)

@@ -40,6 +40,13 @@ class HomeViewModel(
         }
     }
 
+    fun unpair() {
+        viewModelScope.launch {
+            repository.preferences.clearPairing()
+            repository.refreshConnection()
+        }
+    }
+
     fun installUpdate(release: GitHubRelease) {
         viewModelScope.launch {
             updater.downloadAndInstall(release)

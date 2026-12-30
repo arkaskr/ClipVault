@@ -22,11 +22,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.LaptopMac
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -69,6 +73,35 @@ fun HomeScreen(
     val pairing by viewModel.pairingConfig.collectAsState()
     val logs by viewModel.recentLogs.collectAsState()
     var quickText by remember { mutableStateOf("") }
+    var showUnpairDialog by remember { mutableStateOf(false) }
+
+    if (showUnpairDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnpairDialog = false },
+            title = { Text("Unpair Mac?", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text("This will disconnect your phone from ${pairing?.deviceName ?: "your Mac"}. You can scan the QR code again anytime.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showUnpairDialog = false
+                        viewModel.unpair()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                    ),
+                ) {
+                    Text("Unpair")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnpairDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -303,7 +336,7 @@ fun HomeScreen(
                 }
             }
 
-            // Quick Actions row when paired (Re-pair & Settings only)
+            // Quick Actions row when paired (Re-pair, Unpair, Settings)
             if (pairing != null) {
                 item {
                     Row(
@@ -315,6 +348,13 @@ fun HomeScreen(
                             label = "Re-pair",
                             accent = Color(0xFF0EA5E9),
                             onClick = onOpenPairing,
+                            modifier = Modifier.weight(1f),
+                        )
+                        QuickActionTile(
+                            icon = Icons.Default.LinkOff,
+                            label = "Unpair",
+                            accent = Color(0xFFEF4444),
+                            onClick = { showUnpairDialog = true },
                             modifier = Modifier.weight(1f),
                         )
                         QuickActionTile(

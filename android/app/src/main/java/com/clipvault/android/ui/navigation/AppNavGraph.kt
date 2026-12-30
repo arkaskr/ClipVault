@@ -1,5 +1,11 @@
 package com.clipvault.android.ui.navigation
 
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -20,6 +26,9 @@ private object Routes {
     const val SETTINGS = "settings"
 }
 
+private val SmoothEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private const val TRANSITION_MS = 320
+
 @Composable
 fun AppNavGraph(
     repository: SyncRepository,
@@ -27,7 +36,34 @@ fun AppNavGraph(
 ) {
     val navController = rememberNavController()
 
-    NavHost(navController = navController, startDestination = Routes.HOME) {
+    NavHost(
+        navController = navController,
+        startDestination = Routes.HOME,
+        enterTransition = {
+            slideInHorizontally(
+                animationSpec = tween(TRANSITION_MS, easing = SmoothEasing),
+                initialOffsetX = { fullWidth -> (fullWidth * 0.28f).toInt() },
+            ) + fadeIn(animationSpec = tween(TRANSITION_MS, easing = SmoothEasing))
+        },
+        exitTransition = {
+            slideOutHorizontally(
+                animationSpec = tween(TRANSITION_MS, easing = SmoothEasing),
+                targetOffsetX = { fullWidth -> -(fullWidth * 0.14f).toInt() },
+            ) + fadeOut(animationSpec = tween(TRANSITION_MS - 60, easing = SmoothEasing))
+        },
+        popEnterTransition = {
+            slideInHorizontally(
+                animationSpec = tween(TRANSITION_MS, easing = SmoothEasing),
+                initialOffsetX = { fullWidth -> -(fullWidth * 0.14f).toInt() },
+            ) + fadeIn(animationSpec = tween(TRANSITION_MS, easing = SmoothEasing))
+        },
+        popExitTransition = {
+            slideOutHorizontally(
+                animationSpec = tween(TRANSITION_MS, easing = SmoothEasing),
+                targetOffsetX = { fullWidth -> (fullWidth * 0.28f).toInt() },
+            ) + fadeOut(animationSpec = tween(TRANSITION_MS - 60, easing = SmoothEasing))
+        },
+    ) {
         composable(Routes.HOME) {
             val vm: HomeViewModel = viewModel(factory = HomeViewModel.Factory(repository, updater))
             HomeScreen(
